@@ -207,3 +207,6 @@ MIT — see [LICENSE](LICENSE).
 ## Context Manager
 
 The initial bounded, provenance-aware mission context retrieval is documented in [`docs/CONTEXT_MANAGER.md`](docs/CONTEXT_MANAGER.md).
+
+
+Context Intelligence now adapts mission context budgets by task profile and emits heuristic conflict-review hints. See [`docs/CONTEXT_MANAGER.md`](docs/CONTEXT_MANAGER.md) for limits and trust boundaries.
