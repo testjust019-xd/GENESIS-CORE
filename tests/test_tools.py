@@ -111,8 +111,12 @@ def test_workspace_write_tools_reject_escape_and_oversized_content(tmp_path):
     executor = ToolExecutor(registry, PermissionManager({"approval_capabilities": ["workspace_write"]}),
                             approvals)
 
+    escaped = executor.execute("write_text_file", {"path": "../outside.txt", "content": "no"})
+    assert escaped.status == "approval_required"
+    approvals.decide(escaped.approval_id, approved=True)
     with pytest.raises(ToolPermissionError):
-        executor.execute("write_text_file", {"path": "../outside.txt", "content": "no"})
+        executor.execute("write_text_file", {"path": "../outside.txt", "content": "no"},
+                         approval_id=escaped.approval_id)
     with pytest.raises(ToolError):
         executor.execute("write_text_file", {"path": "large.txt", "content": "x" * (256 * 1024 + 1)})
 
@@ -131,5 +135,9 @@ def test_create_directory_is_approval_gated_and_workspace_scoped(tmp_path):
                               approval_id=pending.approval_id)
     assert result.status == "completed"
     assert (workspace / "project").is_dir()
+    escaped = executor.execute("create_directory", {"path": "../outside"})
+    assert escaped.status == "approval_required"
+    approvals.decide(escaped.approval_id, approved=True)
     with pytest.raises(ToolPermissionError):
-        executor.execute("create_directory", {"path": "../outside"})
+        executor.execute("create_directory", {"path": "../outside"},
+                         approval_id=escaped.approval_id)
