@@ -59,7 +59,7 @@ This roadmap describes intended work. A feature is complete only when implemente
 - [x] Studio experience explorer with outcome/status filters, evidence detail and review/archive controls
 - [x] Initial exact-context experience grouping and human-reviewed lesson proposals (provenance retained; no automatic promotion)
 - [x] User-triggered conversation memory proposals with exact user-message evidence and explicit review (initial)
-- [ ] Verified conversation/session summarisation into episodic memory
+- [x] Initial bounded mission context pack across active memory, local knowledge, reviewed experiences and relevant conversation history (provenance + character budget)\n- [ ] Verified conversation/session summarisation into episodic memory
 - [x] Initial user-directed learning curricula and persistent practice attempts
 - [x] Initial curriculum generation from user learning goals
 - [ ] Gap analysis and adaptive curriculum generation

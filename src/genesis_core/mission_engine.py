@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from genesis_core.agent import AgentRuntime, ModelError
+from genesis_core.context_manager import ContextManager
 from genesis_core.experience import ExperienceStore
 from genesis_core.missions import MissionError, MissionStore
 from genesis_core.multi_agent import MultiAgentEngine
@@ -87,6 +88,10 @@ class MissionEngine:
         self.agent = agent
         self.multi_agent = multi_agent
         self.experiences = ExperienceStore(store)
+        self.context_manager = ContextManager(
+            store, memories=agent.memory_store, knowledge=agent.knowledge_store,
+            experiences=self.experiences,
+        )
 
     def plan(self, mission_id: str) -> dict[str, Any]:
         mission = self.missions.get(mission_id)
@@ -286,8 +291,13 @@ class MissionEngine:
             f"SPECIALIST ROLE: {specialist['label']}\nROLE FOCUS: {specialist['instruction']}\n"
             if specialist else ""
         )
+        context_pack = self.context_manager.build(
+            f"{mission['description'] or mission['title']} {task['title']} {task['instructions']}",
+            session_id=session_id, exclude_mission_id=mission_id,
+        )
         task_prompt = (
             specialist_context
+            + (context_pack['text'] + "\n\n" if context_pack['text'] else "")
             + f"MISSION OBJECTIVE: {mission['description'] or mission['title']}\n"
             f"CURRENT STEP {task['position']}: {task['title']}\n"
             f"INSTRUCTIONS: {task['instructions']}\n"
@@ -347,6 +357,8 @@ class MissionEngine:
             "model": reply.model,
             "specialist": specialist["id"] if specialist else None,
             "experience_id": experience["id"],
+            "context": context_pack["stats"],
+            "context_sources": context_pack["items"],
         }
 
 
