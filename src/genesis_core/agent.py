@@ -300,6 +300,8 @@ class AgentRuntime:
         seen_calls: set[str] = set()
         answer = ""
         tool_steps = 0
+        action_recoveries = 0
+        max_action_recoveries = 1
 
         while True:
             stream_method = getattr(adapter, "stream", None)
