@@ -5,6 +5,7 @@ No shell execution or arbitrary code evaluation is provided.
 """
 from __future__ import annotations
 
+import ast
 import json
 import sqlite3
 import uuid
@@ -371,6 +372,40 @@ def _read_workspace_file(root: Path, relative: str) -> dict[str, str]:
         raise ToolError("File is not valid UTF-8 text.") from exc
 
 
+def _verify_python_file(root: Path, relative: str) -> dict[str, Any]:
+    """Parse a workspace Python file without executing it."""
+    path = _safe_path(root, relative)
+    if path == root:
+        raise ToolError("Python verification target must be a file inside the workspace.")
+    if path.suffix.lower() != ".py":
+        raise ToolError("Python verification only accepts .py files.")
+    if not path.is_file():
+        raise ToolError("Python verification target must be an existing workspace file.")
+    if path.stat().st_size > 256 * 1024:
+        raise ToolError("Python file exceeds the 256 KB verification limit.")
+    try:
+        source = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError("Python file is not valid UTF-8 text.") from exc
+    try:
+        tree = ast.parse(source, filename=relative)
+    except SyntaxError as exc:
+        return {
+            "path": relative, "valid": False, "check": "python_ast",
+            "error": exc.msg, "line": exc.lineno, "column": exc.offset,
+            "notice": "Syntax only; the file was not executed.",
+        }
+    return {
+        "path": relative, "valid": True, "check": "python_ast",
+        "top_level_definitions": [
+            node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ],
+        "import_count": sum(isinstance(node, (ast.Import, ast.ImportFrom)) for node in ast.walk(tree)),
+        "notice": "Python syntax is valid. Runtime behavior and logic were not tested; the file was not executed.",
+    }
+
+
 def _write_workspace_file(root: Path, relative: str, content: str) -> dict[str, Any]:
     """Create or replace a UTF-8 text file inside the workspace."""
     path = _safe_path(root, relative)
@@ -385,7 +420,10 @@ def _write_workspace_file(root: Path, relative: str, content: str) -> dict[str, 
         raise ToolError("Target path exists and is not a regular file.")
     created = not path.exists()
     path.write_text(content, encoding="utf-8")
-    return {"path": relative, "bytes_written": len(encoded), "created": created}
+    result = {"path": relative, "bytes_written": len(encoded), "created": created}
+    if path.suffix.lower() == ".py":
+        result["verification"] = _verify_python_file(root, relative)
+    return result
 
 
 def _create_workspace_directory(root: Path, relative: str) -> dict[str, str]:
@@ -423,11 +461,23 @@ def _apply_workspace_patch(root: Path, relative: str, old_text: str, new_text: s
     if len(updated.encode("utf-8")) > 256 * 1024:
         raise ToolError("Patched file exceeds the 256 KB limit.")
     path.write_text(updated, encoding="utf-8")
-    return {"path": relative, "bytes_written": len(updated.encode("utf-8")),
-            "replaced_characters": len(old_text), "status": "patched"}
+    result = {"path": relative, "bytes_written": len(updated.encode("utf-8")),
+              "replaced_characters": len(old_text), "status": "patched"}
+    if path.suffix.lower() == ".py":
+        result["verification"] = _verify_python_file(root, relative)
+    return result
 
 
 def _register_workspace_write_tools(registry: ToolRegistry, root: Path) -> None:
+    registry.register(ToolSpec(
+        name="verify_python_file",
+        description="Check Python syntax in an existing workspace .py file without executing it.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500}},
+            "required": ["path"], "additionalProperties": False},
+        handler=lambda args: _verify_python_file(root, args["path"]),
+        capabilities=frozenset({"workspace_read"}),
+    ))
     registry.register(ToolSpec(
         name="apply_text_patch",
         description="Replace one exact, unique text fragment in an existing workspace file; requires user approval.",
