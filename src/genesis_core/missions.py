@@ -76,6 +76,7 @@ class MissionStore:
                     position INTEGER NOT NULL,
                     title TEXT NOT NULL,
                     instructions TEXT NOT NULL,
+                    dependencies_json TEXT NOT NULL DEFAULT '[]',
                     status TEXT NOT NULL,
                     result TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
@@ -94,6 +95,9 @@ class MissionStore:
                     UNIQUE(mission_id, version)
                 )
             """)
+            task_columns = {row["name"] for row in db.execute("PRAGMA table_info(mission_tasks)")}
+            if "dependencies_json" not in task_columns:
+                db.execute("ALTER TABLE mission_tasks ADD COLUMN dependencies_json TEXT NOT NULL DEFAULT '[]'")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_mission_tasks_status "
                 "ON mission_tasks(mission_id, status, position)"
@@ -169,6 +173,7 @@ class MissionStore:
     ) -> list[dict[str, Any]]:
         if not tasks or len(tasks) > 8:
             raise MissionError("A mission plan must contain between 1 and 8 tasks.")
+        normalized = self._validate_task_dependencies(tasks)
         now = self._now()
         with self._connect() as db:
             if not db.execute("SELECT 1 FROM missions WHERE id = ?", (mission_id,)).fetchone():
@@ -182,16 +187,37 @@ class MissionStore:
                 "UPDATE missions SET session_id = ?, updated_at = ? WHERE id = ?",
                 (session_id, now, mission_id),
             )
-            self._save_revision(db, mission_id, "initial plan", {"tasks": tasks, "metadata": metadata or {}})
-            for position, task in enumerate(tasks, start=1):
+            self._save_revision(db, mission_id, "initial plan", {"tasks": normalized, "metadata": metadata or {}})
+            for position, task in enumerate(normalized, start=1):
                 db.execute(
                     "INSERT INTO mission_tasks "
-                    "(id, mission_id, position, title, instructions, status, result, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, 'planned', '', ?, ?)",
+                    "(id, mission_id, position, title, instructions, dependencies_json, status, result, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'planned', '', ?, ?)",
                     (uuid.uuid4().hex[:12], mission_id, position,
-                     task["title"], task["instructions"], now, now),
+                     task["title"], task["instructions"], json.dumps(task["dependencies"]), now, now),
                 )
         return self.list_tasks(mission_id)
+
+    @staticmethod
+    def _validate_task_dependencies(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for position, task in enumerate(tasks, start=1):
+            dependencies = task.get("dependencies", [])
+            if not isinstance(dependencies, list) or any(
+                isinstance(item, bool) or not isinstance(item, int) for item in dependencies
+            ):
+                raise MissionError(f"Task {position} dependencies must be a list of task positions.")
+            if len(set(dependencies)) != len(dependencies):
+                raise MissionError(f"Task {position} contains duplicate dependencies.")
+            if any(item < 1 or item >= position for item in dependencies):
+                raise MissionError(
+                    f"Task {position} may depend only on earlier task positions (1 to {position - 1})."
+                )
+            normalized.append({
+                "title": task["title"], "instructions": task["instructions"],
+                "dependencies": sorted(dependencies),
+            })
+        return normalized
 
     def _save_revision(self, db: sqlite3.Connection, mission_id: str,
                        reason: str, plan: dict[str, Any]) -> int:
@@ -223,6 +249,7 @@ class MissionStore:
                          metadata: dict[str, Any], reason: str) -> list[dict[str, Any]]:
         if not tasks or len(tasks) > 8:
             raise MissionError("A revised plan must contain between 1 and 8 remaining tasks.")
+        normalized = self._validate_task_dependencies(tasks)
         with self._connect() as db:
             mission = db.execute("SELECT status FROM missions WHERE id=?", (mission_id,)).fetchone()
             if mission is None:
@@ -252,16 +279,17 @@ class MissionStore:
                 (mission_id,),
             ).fetchone()[0]
             now = self._now()
-            for offset, task in enumerate(tasks):
+            for offset, task in enumerate(normalized):
+                absolute_dependencies = [next_position + item - 1 for item in task["dependencies"]]
                 db.execute(
                     "INSERT INTO mission_tasks "
-                    "(id, mission_id, position, title, instructions, status, result, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, 'planned', '', ?, ?)",
+                    "(id, mission_id, position, title, instructions, dependencies_json, status, result, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'planned', '', ?, ?)",
                     (uuid.uuid4().hex[:12], mission_id, next_position + offset,
-                     task["title"], task["instructions"], now, now),
+                     task["title"], task["instructions"], json.dumps(absolute_dependencies), now, now),
                 )
             self._save_revision(db, mission_id, reason, {
-                "tasks": tasks, "metadata": metadata,
+                "tasks": normalized, "metadata": metadata,
                 "supersedes": {"tasks": previous_tasks, "metadata": previous_metadata},
             })
             db.execute("UPDATE missions SET updated_at=? WHERE id=?", (now, mission_id))
@@ -273,12 +301,22 @@ class MissionStore:
                 "SELECT * FROM mission_tasks WHERE mission_id = ? ORDER BY position",
                 (mission_id,),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [self._decode_task(row) for row in rows]
+
+    @staticmethod
+    def _decode_task(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+        item = dict(row)
+        raw = item.pop("dependencies_json", "[]")
+        try:
+            item["dependencies"] = json.loads(raw or "[]")
+        except (TypeError, json.JSONDecodeError):
+            item["dependencies"] = []
+        return item
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         with self._connect() as db:
             row = db.execute("SELECT * FROM mission_tasks WHERE id = ?", (task_id,)).fetchone()
-        return dict(row) if row else None
+        return self._decode_task(row) if row else None
 
     def set_task_status(
         self, task_id: str, status: str, result: str | None = None
