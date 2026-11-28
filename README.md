@@ -202,3 +202,8 @@ Issues and pull requests are welcome. For substantial changes, describe the inte
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+
+## Context Manager
+
+The initial bounded, provenance-aware mission context retrieval is documented in [`docs/CONTEXT_MANAGER.md`](docs/CONTEXT_MANAGER.md).
