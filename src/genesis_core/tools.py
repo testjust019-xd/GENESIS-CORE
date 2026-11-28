@@ -334,6 +334,57 @@ def _read_workspace_file(root: Path, relative: str) -> dict[str, str]:
         raise ToolError("File is not valid UTF-8 text.") from exc
 
 
+def _write_workspace_file(root: Path, relative: str, content: str) -> dict[str, Any]:
+    """Create or replace a UTF-8 text file inside the workspace."""
+    path = _safe_path(root, relative)
+    if path == root:
+        raise ToolError("A file path is required.")
+    if not path.parent.is_dir():
+        raise ToolError("Parent directory does not exist; create it first.")
+    encoded = content.encode("utf-8")
+    if len(encoded) > 256 * 1024:
+        raise ToolError("File content exceeds the 256 KB write limit.")
+    if path.exists() and not path.is_file():
+        raise ToolError("Target path exists and is not a regular file.")
+    path.write_text(content, encoding="utf-8")
+    return {"path": relative, "bytes_written": len(encoded), "created": True}
+
+
+def _create_workspace_directory(root: Path, relative: str) -> dict[str, str]:
+    """Create one directory inside the workspace; parent must already exist."""
+    path = _safe_path(root, relative)
+    if path == root:
+        raise ToolError("Choose a directory name inside the workspace.")
+    if not path.parent.is_dir():
+        raise ToolError("Parent directory does not exist.")
+    path.mkdir(exist_ok=True)
+    if not path.is_dir():
+        raise ToolError("Target path exists and is not a directory.")
+    return {"path": relative, "status": "created"}
+
+
+def _register_workspace_write_tools(registry: ToolRegistry, root: Path) -> None:
+    registry.register(ToolSpec(
+        name="write_text_file",
+        description="Create or replace a UTF-8 text file inside the GENESIS workspace (max 256 KB); requires user approval.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500},
+            "content": {"type": "string", "maxLength": 262144}},
+            "required": ["path", "content"], "additionalProperties": False},
+        handler=lambda args: _write_workspace_file(root, args["path"], args["content"]),
+        capabilities=frozenset({"workspace_write"}), risk="write",
+    ))
+    registry.register(ToolSpec(
+        name="create_directory",
+        description="Create a directory inside the GENESIS workspace; requires user approval.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500}},
+            "required": ["path"], "additionalProperties": False},
+        handler=lambda args: _create_workspace_directory(root, args["path"]),
+        capabilities=frozenset({"workspace_write"}), risk="write",
+    ))
+
+
 __all__ = [
     "ApprovalStore", "PermissionDecision", "PermissionManager", "ToolError",
     "ToolExecutor", "ToolPermissionError", "ToolRegistry", "ToolResult",
