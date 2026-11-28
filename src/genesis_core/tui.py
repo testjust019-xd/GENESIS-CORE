@@ -27,6 +27,7 @@ from genesis_core.learning import LearningEngine, LearningError
 from genesis_core.skills import SkillError, SkillStore
 from genesis_core import __version__, ui
 from genesis_core.state import StateStore
+from genesis_core.setup_core import permission_profile
 from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
 from genesis_core.workbench import run_workbench
 
@@ -85,7 +86,7 @@ def _remember_native(path: Path) -> None:
     write_settings(settings)
 
 
-def run_tui() -> int:
+def run_tui(workbench_only: bool = False) -> int:
     store = StateStore()
     missions = MissionStore(state=store)
     genesis_home = Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis"))
@@ -93,7 +94,7 @@ def run_tui() -> int:
     knowledge = KnowledgeStore(store)
     research = ResearchEngine(store, knowledge)
     tool_registry = build_core_registry(genesis_home / "workspace", research_engine=research)
-    tool_executor = ToolExecutor(tool_registry, PermissionManager(), approvals)
+    tool_executor = ToolExecutor(tool_registry, PermissionManager(permission_profile()), approvals)
     agent = AgentRuntime(store=store, tool_executor=tool_executor)
     multi_agent = MultiAgentEngine(store)
     mission_engine = MissionEngine(store, missions, agent, multi_agent=multi_agent)
@@ -139,6 +140,11 @@ def run_tui() -> int:
             pt_input = ui_pt.make_input(genesis_home / "tui_history_pt", toolbar)
         except Exception:  # never let the optional UI break the plain prompt
             pt_input = None
+    if workbench_only:
+        ensure_model()
+        if run_workbench(agent, store, current, genesis_home / "workspace", model_label):
+            return 0
+        print(ui.warn("The full-screen workspace needs a real interactive terminal; opening the classic prompt."))
     ui.set_avatar_style((read_settings().get("avatar") or {}).get("style"))
     print()
     ui.play_intro(lambda state: ui.welcome_panel(

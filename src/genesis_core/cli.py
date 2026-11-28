@@ -62,6 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")
+    launch = subparsers.add_parser("launch", help="open GENESIS (terminal app or web); this is the default")
+    launch_mode = launch.add_mutually_exclusive_group()
+    launch_mode.add_argument("--terminal", action="store_true", help="open the full-screen terminal app")
+    launch_mode.add_argument("--web", action="store_true", help="open Studio in the browser")
+    launch_mode.add_argument("--ask", action="store_true", help="ask which interface to use again")
     subparsers.add_parser("welcome", help="show the first-launch overview and detected resources")
     subparsers.add_parser("doctor", help="inspect host resources and runtime environment")
     subparsers.add_parser("init", help="create the local GENESIS data directory")
@@ -98,6 +103,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command in {None, "launch"}:
+        from genesis_core.app import interactive, run_launcher
+        if args.command is None and not interactive():
+            parser.print_help()
+            return 0
+        return run_launcher(
+            mode="terminal" if getattr(args, "terminal", False) else "web" if getattr(args, "web", False) else None,
+            ask=getattr(args, "ask", False),
+        )
     if args.command == "provision":
         from genesis_core import provisioning
         steps = provisioning.provision_all(
