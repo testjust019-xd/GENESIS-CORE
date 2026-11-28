@@ -5,7 +5,10 @@ The module keeps rendering helpers independent from curses for easy testing.
 """
 from __future__ import annotations
 
-import curses
+try:
+    import curses
+except ImportError:  # pragma: no cover - Windows without a curses provider
+    curses = None  # type: ignore[assignment]
 import os
 import textwrap
 from pathlib import Path
@@ -55,7 +58,7 @@ def run_workbench(
     """Run the full-screen chat + workspace browser. Return False if unavailable."""
     import sys
 
-    if not sys.stdin.isatty() or not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+    if curses is None or not sys.stdin.isatty() or not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
         return False
 
     root = Path(workspace).expanduser().resolve()
@@ -168,8 +171,8 @@ def run_workbench(
                 text = path.read_text(encoding="utf-8")
                 lines = text.splitlines()[:max(1, curses.LINES - 8)]
                 notice(f"Preview {path.relative_to(root)} ({len(text)} chars)")
-                state["messages"].append({"role": "system", "content":
-                    f"FILE PREVIEW — {path.relative_to(root)}\n" + "\n".join(lines)})
+                state["events"].extend(f"{path.name}: {line}" for line in lines[:8])
+                state["events"] = state["events"][-12:]
             except (OSError, UnicodeDecodeError, ValueError) as exc:
                 notice(f"Cannot preview file: {exc}")
 
