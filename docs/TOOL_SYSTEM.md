@@ -13,6 +13,9 @@ permission manager. The same registry is used by the TUI agent runtime.
 | `read_text_file` | `workspace_read` | read | Read UTF-8 text up to 256 KB |
 | `write_text_file` | `workspace_write` | write | Create or replace UTF-8 text up to 256 KB |
 | `create_directory` | `workspace_write` | write | Create a directory inside the workspace |
+| `apply_text_patch` | `workspace_write` | write | Replace one exact, unique text fragment in an existing UTF-8 file |
+| `research_sources` | `workspace_read` | read | List locally stored research sources and review states |
+| `research_search` | `research_network` | network | Search configured providers or local knowledge; requires approval |
 
 All filesystem tools resolve paths and reject paths that escape the configured GENESIS workspace.
 Write operations are never silently allowed by the default permission profile: the agent creates
@@ -41,8 +44,19 @@ Manual read-only tool invocation is available with `/tool`. A write invoked manu
 an approval request; inspect it with `/approvals`, approve it with `/approval <id> approve`,
 then repeat the exact `/tool` command to consume that one-time approval.
 
+## Research and code-editing tools
+
+- `research_search` invokes the configured Research Engine. The request is approval-gated because
+  the selected provider may access the network. Results remain untrusted and begin in `pending`.
+- `research_sources` reads the local source vault without network access.
+- `apply_text_patch` changes one existing UTF-8 workspace file by replacing an exact fragment.
+  The fragment must match exactly once; ambiguous or missing matches are rejected. It is
+  approval-gated like every other workspace write.
+
+The agent can now research and make bounded code edits, but it does not execute the resulting code.
+
 ## Deliberate boundaries
 
-This first workspace-write milestone does not add arbitrary shell execution, Python execution,
-network access, package installation, recursive deletion, or unrestricted filesystem access.
-Those require separate designs, explicit permission scopes, and dedicated tests.
+There is no arbitrary shell execution, Python execution, package installation, recursive deletion,
+or unrestricted filesystem access. Running generated code requires a separate sandbox design,
+resource limits, explicit permission scopes and dedicated tests.

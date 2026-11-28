@@ -12,6 +12,7 @@ from genesis_core.adapters import ChatAdapter, ModelError, create_chat_adapter
 from genesis_core.state import StateStore
 from genesis_core.memory import MemoryStore
 from genesis_core.knowledge import KnowledgeStore
+from genesis_core.research import ResearchEngine
 from genesis_core.skills import SkillStore
 from genesis_core.tools import (
     ApprovalStore, PermissionManager, ToolError, ToolExecutor, build_core_registry,
@@ -41,7 +42,7 @@ def build_default_tool_executor(store: StateStore) -> tuple[ToolExecutor, Approv
     home = Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis"))
     approvals = ApprovalStore(store.database_path)
     executor = ToolExecutor(
-        build_core_registry(home / "workspace"), PermissionManager(), approvals
+        build_core_registry(home / "workspace", research_engine=ResearchEngine(store, KnowledgeStore(store))), PermissionManager(), approvals
     )
     return executor, approvals
 

@@ -274,8 +274,8 @@ class ToolExecutor:
         return ToolResult(name, "completed", output=output)
 
 
-def build_core_registry(workspace: str | Path) -> ToolRegistry:
-    """Create safe built-ins; all filesystem access is confined to workspace."""
+def build_core_registry(workspace: str | Path, research_engine: Any | None = None) -> ToolRegistry:
+    """Create safe built-ins; filesystem access is confined to workspace."""
     root = Path(workspace).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     registry = ToolRegistry()
@@ -304,8 +304,44 @@ def build_core_registry(workspace: str | Path) -> ToolRegistry:
         handler=lambda args: _read_workspace_file(root, args["path"]),
         capabilities=frozenset({"workspace_read"}),
     ))
+    if research_engine is not None:
+        registry.register(ToolSpec(
+            name="research_search",
+            description="Search configured web providers or local GENESIS knowledge; every research search requires user approval.",
+            parameters={"type": "object", "properties": {
+                "query": {"type": "string", "maxLength": 500},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10}},
+                "required": ["query"], "additionalProperties": False},
+            handler=lambda args: _run_research_search(research_engine, args),
+            capabilities=frozenset({"research_network"}), risk="network", timeout_seconds=30,
+        ))
+        registry.register(ToolSpec(
+            name="research_sources",
+            description="List locally stored research sources, optionally filtered by review status.",
+            parameters={"type": "object", "properties": {
+                "review_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                "additionalProperties": False},
+            handler=lambda args: research_engine.list_sources(
+                review_status=args.get("review_status")
+            )[:args.get("limit", 20)],
+            capabilities=frozenset({"workspace_read"}),
+        ))
+    
     _register_workspace_write_tools(registry, root)
     return registry
+
+
+def _run_research_search(engine: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = engine.search(arguments["query"], arguments.get("limit", 8))
+    return {
+        "run_id": result["id"], "mode": result["mode"], "provider": result["provider"],
+        "source_count": result["source_count"], "notice": result["notice"],
+        "sources": [{
+            "id": source["id"], "title": source["title"], "url": source["url"],
+            "snippet": source["snippet"], "review_status": source["review_status"],
+        } for source in result["sources"]],
+    }
 
 
 def _safe_path(root: Path, relative: str) -> Path:
@@ -365,7 +401,46 @@ def _create_workspace_directory(root: Path, relative: str) -> dict[str, str]:
     return {"path": relative, "status": "created"}
 
 
+def _apply_workspace_patch(root: Path, relative: str, old_text: str, new_text: str) -> dict[str, Any]:
+    """Replace one exact, unique text fragment in a workspace file."""
+    path = _safe_path(root, relative)
+    if path == root or not path.is_file():
+        raise ToolError("Patch target must be an existing workspace file.")
+    if path.stat().st_size > 256 * 1024:
+        raise ToolError("Patch target exceeds the 256 KB limit.")
+    try:
+        original = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError("Patch target is not valid UTF-8 text.") from exc
+    if not old_text:
+        raise ToolError("Patch search text cannot be empty.")
+    matches = original.count(old_text)
+    if matches != 1:
+        raise ToolError(f"Patch must match exactly once; found {matches} matches.")
+    updated = original.replace(old_text, new_text, 1)
+    if updated == original:
+        raise ToolError("Patch does not change the file.")
+    if len(updated.encode("utf-8")) > 256 * 1024:
+        raise ToolError("Patched file exceeds the 256 KB limit.")
+    path.write_text(updated, encoding="utf-8")
+    return {"path": relative, "bytes_written": len(updated.encode("utf-8")),
+            "replaced_characters": len(old_text), "status": "patched"}
+
+
 def _register_workspace_write_tools(registry: ToolRegistry, root: Path) -> None:
+    registry.register(ToolSpec(
+        name="apply_text_patch",
+        description="Replace one exact, unique text fragment in an existing workspace file; requires user approval.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500},
+            "old_text": {"type": "string", "maxLength": 262144},
+            "new_text": {"type": "string", "maxLength": 262144}},
+            "required": ["path", "old_text", "new_text"], "additionalProperties": False},
+        handler=lambda args: _apply_workspace_patch(
+            root, args["path"], args["old_text"], args["new_text"]
+        ),
+        capabilities=frozenset({"workspace_write"}), risk="write",
+    ))
     registry.register(ToolSpec(
         name="write_text_file",
         description="Create or replace a UTF-8 text file inside the GENESIS workspace (max 256 KB); requires user approval.",

@@ -172,8 +172,8 @@ def test_approve_always_skips_next_prompt(monkeypatch, tmp_path):
     registry_holder = {}
     real_build = tui.build_core_registry
 
-    def build(workspace):
-        registry = real_build(workspace)
+    def build(workspace, **kwargs):
+        registry = real_build(workspace, **kwargs)
         registry.register(ToolSpec(
             "write_note", "Write a note", {"type": "object", "properties": {}, "additionalProperties": False},
             lambda _a: calls.append(1) or {"ok": True},
