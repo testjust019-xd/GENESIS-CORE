@@ -28,7 +28,8 @@ def visible_lines(messages: list[dict[str, Any]], width: int) -> list[str]:
         body = str(message.get("content", "")).replace("\r", "")
         for paragraph in body.splitlines() or [""]:
             wrapped = textwrap.wrap(paragraph, width=max(8, width - 2),
-                                    replace_whitespace=False, drop_whitespace=True)
+                                    replace_whitespace=False, drop_whitespace=True,
+                                    break_long_words=True, break_on_hyphens=False)
             lines.extend("  " + part for part in (wrapped or [""]))
         lines.append("")
     return lines
@@ -42,7 +43,12 @@ def _safe_entries(workspace: Path, relative: Path) -> list[Path]:
     if not current.is_dir():
         return []
     try:
-        return sorted(current.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
+        entries = []
+        for item in current.iterdir():
+            resolved = item.resolve()
+            if resolved == root or root in resolved.parents:
+                entries.append(item)
+        return sorted(entries, key=lambda item: (not item.is_dir(), item.name.lower()))
     except OSError:
         return []
 
@@ -240,7 +246,7 @@ def run_workbench(
         notice("Ready · local-first · approvals enabled")
         draw()
         while True:
-            key = screen.getch()
+            key = screen.get_wch()
             if key in (curses.KEY_F10, 17, ord("q")) and state["focus"] != "input":
                 break
             if key == curses.KEY_F1:
@@ -289,8 +295,9 @@ def run_workbench(
                     state["scroll"] = max(0, state["scroll"] - 3)
                 elif key == curses.KEY_DOWN:
                     state["scroll"] += 3
-                elif 32 <= key <= 126 and len(state["draft"]) < 2000:
-                    state["draft"] += chr(key)
+                elif ((isinstance(key, str) and key.isprintable()) or
+                      (isinstance(key, int) and 32 <= key <= 126)) and len(state["draft"]) < 2000:
+                    state["draft"] += key if isinstance(key, str) else chr(key)
             draw()
 
     try:
