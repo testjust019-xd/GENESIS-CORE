@@ -10,7 +10,7 @@ permission manager. The same registry is used by the TUI agent runtime.
 | --- | --- | --- | --- |
 | `time_now` | `clock` | read | Return UTC time |
 | `workspace_list` | `workspace_read` | read | List a workspace directory |
-| `read_text_file` | `workspace_read` | read | Read UTF-8 text up to 256 KB |
+| `read_text_file` | `workspace_read` | read | Read UTF-8 text up to 256 KB |\n| `verify_python_file` | `workspace_read` | read | Parse a workspace Python file for syntax errors without executing it |
 | `write_text_file` | `workspace_write` | write | Create or replace UTF-8 text up to 256 KB |
 | `create_directory` | `workspace_write` | write | Create a directory inside the workspace |
 | `apply_text_patch` | `workspace_write` | write | Replace one exact, unique text fragment in an existing UTF-8 file |
@@ -55,7 +55,7 @@ then repeat the exact `/tool` command to consume that one-time approval.
   The fragment must match exactly once; ambiguous or missing matches are rejected. It is
   approval-gated like every other workspace write.
 
-The agent can now research and make bounded code edits, but it does not execute the resulting code.
+The agent can now research and make bounded code edits. Creating or patching a `.py` file automatically adds a Python AST syntax check to the tool result; the agent can also call `verify_python_file` on an existing file. A failed syntax check reports the line and error without executing the file. This check does not prove runtime behavior, imports, types, or logical correctness. GENESIS does not execute the resulting code.
 
 ## Deliberate boundaries
 
