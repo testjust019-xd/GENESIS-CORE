@@ -188,7 +188,7 @@ CI uses mock providers. After CI passes, connect a real local model and follow t
 | [Real-world verification](docs/REAL_WORLD_TEST.md) | Checklist for a real model and target hardware |
 | [Research with SearXNG](docs/SEARXNG.md) | Optional web search provider |
 | [Interfaces](docs/INTERFACES.md) | Terminal and browser interface design |
-| [Experience Engine](docs/EXPERIENCE_ENGINE.md) | Recorded outcomes and provenance |
+| [Tool System](docs/TOOL_SYSTEM.md) | Registered tools, workspace permissions and approvals |\n| [Experience Engine](docs/EXPERIENCE_ENGINE.md) | Recorded outcomes and provenance |
 | [Evidence-guided evolution](docs/EVIDENCE_GUIDED_EVOLUTION.md) | Reviewable lessons from experience evidence |
 | [Roadmap](ROADMAP.md) | Current milestones and planned work |
 
