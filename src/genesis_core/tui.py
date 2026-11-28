@@ -52,6 +52,25 @@ def _saved_native() -> Path | None:
     return path if path and path.is_file() else None
 
 
+def _prepare_engine(native: NativeRuntime) -> bool:
+    """Make sure llama-server exists, installing it automatically unless disabled."""
+    from genesis_core import provisioning
+
+    native.engine = native.engine or find_engine()
+    if native.engine:
+        return True
+    if not provisioning.auto_enabled():
+        return False
+    print(ui.info("The llama.cpp engine is missing; GENESIS is installing it."))
+    try:
+        native.engine = provisioning.install_engine(report=lambda m: print(ui.paint("  " + m, "dim")))
+    except provisioning.ProvisionError as exc:
+        print(ui.error(str(exc)))
+        return False
+    print(ui.ok("Engine ready."))
+    return True
+
+
 def _activate_native(agent, native: NativeRuntime, path: Path) -> str:
     """Start the managed engine for ``path`` and point the agent at it."""
     url = native.start(path)
@@ -103,6 +122,7 @@ def run_tui() -> int:
         nonlocal model_label
         if agent.adapter is None and not read_settings().get("model") and _saved_native():
             try:
+                _prepare_engine(native)
                 with ui.Spinner("Starting your local model"):
                     model_label = _activate_native(agent, native, _saved_native())
                 print(ui.ok(f"Running {model_label} (managed by GENESIS)."))
@@ -299,6 +319,7 @@ def run_tui() -> int:
                 print()
                 print(ui.ok(f"Installed {path.name} ({model_hub.format_size(path.stat().st_size)})."))
                 if find_engine():
+                    _prepare_engine(native)
                     with ui.Spinner("Starting your local model"):
                         model_label = _activate_native(agent, native, path)
                     _remember_native(path)
@@ -326,6 +347,7 @@ def run_tui() -> int:
                     path = _saved_native() or files[0]
                 else:
                     raise ValueError("No downloaded model yet. Run /model install.")
+                _prepare_engine(native)
                 with ui.Spinner("Starting your local model"):
                     model_label = _activate_native(agent, native, path)
                 _remember_native(path)
