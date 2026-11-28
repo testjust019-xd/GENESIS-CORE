@@ -307,7 +307,7 @@ def build_core_registry(workspace: str | Path, research_engine: Any | None = Non
     if research_engine is not None:
         registry.register(ToolSpec(
             name="research_search",
-            description="Search configured web providers or local GENESIS knowledge; network searches require user approval.",
+            description="Search configured web providers or local GENESIS knowledge; every research search requires user approval.",
             parameters={"type": "object", "properties": {
                 "query": {"type": "string", "maxLength": 500},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 10}},
