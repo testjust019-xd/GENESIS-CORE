@@ -82,3 +82,62 @@ def test_denied_capability_cannot_be_overridden_by_approval(tmp_path):
     )
     with pytest.raises(ToolPermissionError):
         executor.execute("dangerous", {})
+
+
+
+def test_workspace_write_tools_require_approval_and_write_inside_workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_core_registry(workspace)
+    approvals = ApprovalStore(tmp_path / "state.db")
+    executor = ToolExecutor(registry, PermissionManager(), approvals)
+
+    pending = executor.execute("write_text_file", {"path": "hello.txt", "content": "hello"})
+    assert pending.status == "approval_required"
+    assert not (workspace / "hello.txt").exists()
+    approvals.decide(pending.approval_id, approved=True)
+    result = executor.execute("write_text_file", {"path": "hello.txt", "content": "hello"},
+                              approval_id=pending.approval_id)
+    assert result.status == "completed"
+    assert (workspace / "hello.txt").read_text(encoding="utf-8") == "hello"
+    assert approvals.get(pending.approval_id)["status"] == "used"
+
+
+def test_workspace_write_tools_reject_escape_and_oversized_content(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_core_registry(workspace)
+    approvals = ApprovalStore(tmp_path / "state.db")
+    executor = ToolExecutor(registry, PermissionManager({"approval_capabilities": ["workspace_write"]}),
+                            approvals)
+
+    escaped = executor.execute("write_text_file", {"path": "../outside.txt", "content": "no"})
+    assert escaped.status == "approval_required"
+    approvals.decide(escaped.approval_id, approved=True)
+    with pytest.raises(ToolPermissionError):
+        executor.execute("write_text_file", {"path": "../outside.txt", "content": "no"},
+                         approval_id=escaped.approval_id)
+    with pytest.raises(ToolError):
+        executor.execute("write_text_file", {"path": "large.txt", "content": "x" * (256 * 1024 + 1)})
+
+
+def test_create_directory_is_approval_gated_and_workspace_scoped(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_core_registry(workspace)
+    approvals = ApprovalStore(tmp_path / "state.db")
+    executor = ToolExecutor(registry, PermissionManager(), approvals)
+
+    pending = executor.execute("create_directory", {"path": "project"})
+    assert pending.status == "approval_required"
+    approvals.decide(pending.approval_id, approved=True)
+    result = executor.execute("create_directory", {"path": "project"},
+                              approval_id=pending.approval_id)
+    assert result.status == "completed"
+    assert (workspace / "project").is_dir()
+    escaped = executor.execute("create_directory", {"path": "../outside"})
+    assert escaped.status == "approval_required"
+    approvals.decide(escaped.approval_id, approved=True)
+    with pytest.raises(ToolPermissionError):
+        executor.execute("create_directory", {"path": "../outside"},
+                         approval_id=escaped.approval_id)
