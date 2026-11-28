@@ -1,0 +1,121 @@
+import json
+from types import SimpleNamespace
+
+from genesis_core import adapters
+from genesis_core.adapters import ChatAdapter, ModelConfig
+from genesis_core.agent import (
+    NO_SOURCE_NOTE, NO_TOOL_NOTE, AgentRuntime, _decode_action,
+)
+from genesis_core.knowledge import KnowledgeStore
+from genesis_core.state import StateStore
+from genesis_core.tools import (
+    ApprovalStore, PermissionManager, ToolExecutor, build_core_registry,
+)
+
+
+class Adapter:
+    config = SimpleNamespace(provider="fake", model="tiny")
+
+    def __init__(self, responses, json_mode=False):
+        self.responses = list(responses)
+        self.supports_json_mode = json_mode
+        self.options = []
+
+    def chat(self, messages, **options):
+        self.options.append(options)
+        return self.responses.pop(0)
+
+
+def runtime(tmp_path, adapter, with_tools=False):
+    store = StateStore(tmp_path / "genesis.db")
+    executor = None
+    if with_tools:
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        executor = ToolExecutor(
+            build_core_registry(workspace), PermissionManager(), ApprovalStore(store.database_path)
+        )
+    return store, AgentRuntime(store=store, adapter=adapter, tool_executor=executor)
+
+
+def test_json_mode_is_sent_to_ollama_and_llama_cpp_only(monkeypatch):
+    seen = {}
+
+    def fake_post(url, payload, headers, timeout):
+        seen["payload"] = payload
+        return {"message": {"content": "{}"}, "choices": [{"message": {"content": "{}"}}]}
+
+    monkeypatch.setattr(adapters, "_post_json", fake_post)
+    ChatAdapter(ModelConfig("ollama", "http://x", "m")).chat([], json_mode=True)
+    assert seen["payload"]["format"] == "json"
+    ChatAdapter(ModelConfig("llama_cpp", "http://x", "m")).chat([], json_mode=True)
+    assert seen["payload"]["response_format"] == {"type": "json_object"}
+    ChatAdapter(ModelConfig("lm_studio", "http://x", "m")).chat([], json_mode=True)
+    assert "format" not in seen["payload"] and "response_format" not in seen["payload"]
+    ChatAdapter(ModelConfig("ollama", "http://x", "m")).chat([])
+    assert "format" not in seen["payload"]
+
+
+def test_agent_requests_json_mode_only_when_tools_exist(tmp_path):
+    adapter = Adapter([json.dumps({"action": "final", "message": "ok"})], json_mode=True)
+    store, agent = runtime(tmp_path, adapter, with_tools=True)
+    agent.chat(store.create_session()["id"], "salut")
+    assert adapter.options == [{"json_mode": True}]
+
+    plain = Adapter(["bonjour"], json_mode=True)
+    (tmp_path / "b").mkdir()
+    store, agent = runtime(tmp_path / "b", plain)
+    agent.chat(store.create_session()["id"], "salut")
+    assert plain.options == [{}]
+
+
+def test_message_only_json_is_treated_as_final_answer():
+    assert _decode_action('{"response": "Bonjour"}') == {"action": "final", "message": "Bonjour"}
+    assert _decode_action('{"answer": "42"}')["message"] == "42"
+
+
+def test_agent_allows_two_format_corrections(tmp_path):
+    adapter = Adapter([
+        json.dumps({"action": "banana"}),
+        json.dumps({"action": "pear"}),
+        json.dumps({"action": "final", "message": "Fini."}),
+    ])
+    store, agent = runtime(tmp_path, adapter, with_tools=True)
+    reply = agent.chat(store.create_session()["id"], "salut")
+    assert reply.assistant_message["content"] == "Fini."
+
+
+def test_claim_of_file_creation_without_tool_is_flagged(tmp_path):
+    adapter = Adapter(["J'ai créé le fichier hello.py dans votre workspace."])
+    store, agent = runtime(tmp_path, adapter)
+    streamed = []
+    reply = agent.chat(
+        store.create_session()["id"], "Crée un fichier hello.py", on_token=streamed.append
+    )
+    assert NO_TOOL_NOTE in reply.assistant_message["content"]
+    assert any(item.get("detail") == "action_claim_without_tool" for item in reply.activity)
+
+
+def test_honest_plain_answer_gets_no_warning(tmp_path):
+    adapter = Adapter(["Bonjour, comment puis-je aider ?"])
+    store, agent = runtime(tmp_path, adapter)
+    reply = agent.chat(store.create_session()["id"], "salut")
+    assert reply.assistant_message["content"] == "Bonjour, comment puis-je aider ?"
+    assert reply.activity == []
+
+
+def test_recent_fact_question_without_source_is_marked_unverified(tmp_path):
+    adapter = Adapter(["Liverpool a gagné 2-0."])
+    store, agent = runtime(tmp_path, adapter)
+    reply = agent.chat(store.create_session()["id"], "quelle est la dernière finale de la ligue des champions")
+    assert reply.assistant_message["content"].endswith(NO_SOURCE_NOTE)
+
+
+def test_recent_fact_question_with_local_source_is_not_flagged(tmp_path):
+    adapter = Adapter(["Selon la note, la dernière finale a été gagnée par Paris."])
+    store, agent = runtime(tmp_path, adapter)
+    KnowledgeStore(store).ingest_text(
+        "Note finale", "La dernière finale de la ligue des champions a été gagnée par Paris.",
+    )
+    reply = agent.chat(store.create_session()["id"], "dernière finale ligue des champions")
+    assert NO_SOURCE_NOTE not in reply.assistant_message["content"]

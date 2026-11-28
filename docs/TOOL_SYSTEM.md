@@ -62,3 +62,15 @@ The agent can now research and make bounded code edits. Creating or patching a `
 There is no arbitrary shell execution, Python execution, package installation, recursive deletion,
 or unrestricted filesystem access. Running generated code requires a separate sandbox design,
 resource limits, explicit permission scopes and dedicated tests.
+
+## Reliability with small local models
+
+Small models (for example a 3B model on CPU) often break the JSON action protocol or invent facts. GENESIS reduces that without pretending to fix it:
+
+- **Constrained JSON**: with tools enabled, Ollama (`format: json`) and llama.cpp (`response_format: json_object`) are asked for one valid JSON object. LM Studio is left unconstrained because it only accepts `json_schema`.
+- **Lenient decoding**: a JSON reply that only carries `message`, `response`, `answer` or `content` is treated as a final answer.
+- **Two format corrections** instead of one before the turn stops with an explicit "No tool was executed" message.
+- **Action-claim check**: if the user asked for a file change, the model says it did it, and no tool completed, the reply gets a visible warning that nothing was changed.
+- **No-source note**: short questions about recent or precise facts (latest, score, price, year...) with no local knowledge hit get a "not verified" note, and the model is told not to state specifics from memory.
+
+These are heuristics: they flag likely problems, they do not prove a reply is correct.

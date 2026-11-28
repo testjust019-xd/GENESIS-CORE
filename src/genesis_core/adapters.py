@@ -102,13 +102,30 @@ class ChatAdapter:
         self.config = config
         self.timeout = timeout
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
+    @property
+    def supports_json_mode(self) -> bool:
+        """Providers that can be constrained to emit one valid JSON object.
+
+        LM Studio is excluded: it only accepts ``json_schema``, and rejects ``json_object``.
+        """
+        return self.config.provider in {"ollama", "llama_cpp"}
+
+    def _constrain_json(self, payload: dict) -> dict:
+        if self.config.provider == "ollama":
+            payload["format"] = "json"
+        else:
+            payload["response_format"] = {"type": "json_object"}
+        return payload
+
+    def chat(self, messages: list[dict[str, str]], json_mode: bool = False) -> str:
         if self.config.provider == "ollama":
             payload = {
                 "model": self.config.model,
                 "messages": messages,
                 "stream": False,
             }
+            if json_mode and self.supports_json_mode:
+                self._constrain_json(payload)
             result = _post_json(
                 f"{self.config.base_url}/api/chat", payload, {}, self.timeout
             )
@@ -119,6 +136,8 @@ class ChatAdapter:
                 "messages": messages,
                 "stream": False,
             }
+            if json_mode and self.supports_json_mode:
+                self._constrain_json(payload)
             headers = {}
             if self.config.api_key:
                 headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -136,9 +155,11 @@ class ChatAdapter:
         return content.strip()
 
 
-    def stream(self, messages: list[dict[str, str]]):
+    def stream(self, messages: list[dict[str, str]], json_mode: bool = False):
         """Yield incremental assistant text from Ollama or an OpenAI-compatible endpoint."""
         payload = {"model": self.config.model, "messages": messages, "stream": True}
+        if json_mode and self.supports_json_mode:
+            self._constrain_json(payload)
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         url = f"{self.config.base_url}/api/chat" if self.config.provider == "ollama" else (
             f"{self.config.base_url}/v1/chat/completions"
