@@ -255,11 +255,18 @@ class MissionEngine:
             mission = planned["mission"]
 
         completed_positions = {item["position"] for item in tasks if item["status"] == "completed"}
-        task = next((
+        eligible = [
             item for item in tasks
             if item["status"] in {"planned", "blocked", "running"}
             and all(dep in completed_positions for dep in item.get("dependencies", []))
-        ), None)
+        ]
+        # Prefer interrupted or fresh work over retrying a blocked step. This lets
+        # independent tasks progress while a prerequisite awaits approval or input.
+        task = next((item for item in eligible if item["status"] == "running"), None)
+        if task is None:
+            task = next((item for item in eligible if item["status"] == "planned"), None)
+        if task is None:
+            task = next((item for item in eligible if item["status"] == "blocked"), None)
         was_interrupted = bool(task and task["status"] == "running")
         if task is None:
             if all(item["status"] == "completed" for item in tasks):
