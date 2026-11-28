@@ -88,7 +88,9 @@ def test_task_dependencies_are_persisted_and_validated(tmp_path):
     ])
     assert [item["dependencies"] for item in tasks] == [[], [1], []]
     with pytest.raises(MissionError):
-        missions.create("Invalid dependency test")
+        missions.save_plan(mission["id"], session["id"], [
+            {"title": "Invalid", "instructions": "Cannot depend on a later task.", "dependencies": [1]}
+        ])
 
 
 def test_task_dependencies_migrate_existing_task_table(tmp_path):
