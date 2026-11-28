@@ -375,10 +375,12 @@ def _read_workspace_file(root: Path, relative: str) -> dict[str, str]:
 def _verify_python_file(root: Path, relative: str) -> dict[str, Any]:
     """Parse a workspace Python file without executing it."""
     path = _safe_path(root, relative)
-    if path == root or not path.is_file():
-        raise ToolError("Python verification target must be an existing workspace file.")
+    if path == root:
+        raise ToolError("Python verification target must be a file inside the workspace.")
     if path.suffix.lower() != ".py":
         raise ToolError("Python verification only accepts .py files.")
+    if not path.is_file():
+        raise ToolError("Python verification target must be an existing workspace file.")
     if path.stat().st_size > 256 * 1024:
         raise ToolError("Python file exceeds the 256 KB verification limit.")
     try:
