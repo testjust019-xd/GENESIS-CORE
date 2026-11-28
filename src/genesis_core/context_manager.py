@@ -150,8 +150,10 @@ class ContextManager:
             return empty
 
         selected_profile = self._infer_profile(query, profile)
-        token_budget = max(100, min(int(max_tokens or self.max_tokens), 6000))
-        char_budget = min(self.max_chars, token_budget * 4)
+        base_tokens = max(100, min(int(max_tokens or self.max_tokens), 6000))
+        token_budget = max(100, min(6000, round(base_tokens * self.PROFILES[selected_profile])))
+        # Reserve space for the safety/provenance header and conflict notes.
+        char_budget = max(800, min(self.max_chars, token_budget * 4) - 400)
         candidates: list[dict[str, Any]] = []
 
         for item in self.memories.search(query, limit=20):
@@ -219,7 +221,6 @@ class ContextManager:
             key=lambda item: (item["score"], item["kind"] == "memory", item["source"]),
             reverse=True,
         )
-        multiplier = self.PROFILES[selected_profile]
         selected: list[dict[str, Any]] = []
         counts: dict[str, int] = {}
         used = 0
