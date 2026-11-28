@@ -17,7 +17,7 @@ GENESIS CORE is its own agent environment. Ollama, llama.cpp and LM Studio are i
 
 ## What is GENESIS?
 
-- **Terminal workspace:** an interactive TUI and command-line setup.
+- **Terminal workspace:** an interactive TUI, full-screen nano-style workbench and command-line setup.
 - **Browser Studio:** chat, missions, memory, skills, system status and artifact workspace.
 - **Artifact Engine:** create, edit, preview and save small HTML/CSS/JavaScript experiences locally.
 - **Agent runtime:** bounded planning, tool use, task execution and observation.
@@ -117,6 +117,7 @@ genesis setup
 genesis test
 genesis init
 genesis tui
+# Inside the TUI, open the full-screen workbench with /workbench
 genesis studio
 ```
 
@@ -189,7 +190,8 @@ CI uses mock providers. After CI passes, connect a real local model and follow t
 | [Research with SearXNG](docs/SEARXNG.md) | Optional web search provider |
 | [Interfaces](docs/INTERFACES.md) | Terminal and browser interface design |
 | [Tool System](docs/TOOL_SYSTEM.md) | Registered tools, workspace permissions, research and bounded code edits |
-| [Research Engine](docs/RESEARCH_ENGINE.md) | Provider search, local knowledge, source review and cited synthesis |\n| [Experience Engine](docs/EXPERIENCE_ENGINE.md) | Recorded outcomes and provenance |
+| [Research Engine](docs/RESEARCH_ENGINE.md) | Provider search, local knowledge, source review and cited synthesis |
+| [Experience Engine](docs/EXPERIENCE_ENGINE.md) | Recorded outcomes and provenance |
 | [Evidence-guided evolution](docs/EVIDENCE_GUIDED_EVOLUTION.md) | Reviewable lessons from experience evidence |
 | [Roadmap](ROADMAP.md) | Current milestones and planned work |
 
