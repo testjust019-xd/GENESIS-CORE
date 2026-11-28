@@ -47,3 +47,8 @@ confirmation.
 This is an initial adaptive planner, not a general optimizer. It does not yet
 schedule independent tasks in parallel, calculate reliable time/cost estimates,
 or autonomously retry blocked work. Task ordering remains sequential.
+
+
+## Dependency-aware scheduling
+
+Each planned task may include `dependencies`, a list of 1-based positions of earlier tasks that must be completed first. The planner validates references before persistence; forward references, duplicates, non-integers and cycles are rejected (requiring earlier positions makes the graph acyclic). Existing databases are migrated with an empty dependency list for every prior task. The scheduler skips tasks whose prerequisites are not completed, so independent work can continue while a blocked prerequisite remains unresolved. Replans express dependencies relative to the revised task batch; completed work remains immutable and dependencies are mapped to persisted task positions.
