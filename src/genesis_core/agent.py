@@ -64,7 +64,7 @@ def _decode_action(content: str, tool_names: set[str] | None = None) -> dict[str
         candidates.append(raw.strip("`").strip())
         lines = raw.splitlines()
         if len(lines) >= 3 and lines[0].lstrip().startswith("```") and lines[-1].strip() == "```":
-            candidates.append("\\n".join(lines[1:-1]).strip())
+            candidates.append("\n".join(lines[1:-1]).strip())
 
     value = None
     for candidate in candidates:
