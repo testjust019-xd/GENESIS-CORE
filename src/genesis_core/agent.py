@@ -47,13 +47,87 @@ def build_default_tool_executor(store: StateStore) -> tuple[ToolExecutor, Approv
     return executor, approvals
 
 
-def _decode_action(content: str) -> dict[str, Any] | None:
-    """Accept only a complete JSON object; ordinary model text remains a final answer."""
-    try:
-        value = json.loads(content)
-    except (TypeError, json.JSONDecodeError):
+def _decode_action(content: str, tool_names: set[str] | None = None) -> dict[str, Any] | None:
+    """Decode common local-model action formats into GENESIS' canonical protocol."""
+    if not isinstance(content, str):
         return None
-    return value if isinstance(value, dict) else None
+    raw = content.strip()
+    if not raw:
+        return None
+
+    candidates = [raw]
+    if raw.startswith("```"):
+        candidates.append(raw.strip("`").strip())
+        lines = raw.splitlines()
+        if len(lines) >= 3 and lines[0].lstrip().startswith("```") and lines[-1].strip() == "```":
+            candidates.append("\\n".join(lines[1:-1]).strip())
+
+    value = None
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except (TypeError, json.JSONDecodeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            value = parsed
+            break
+    if value is None:
+        start, end = raw.find("{"), raw.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                parsed = json.loads(raw[start:end + 1])
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                value = parsed
+    if not isinstance(value, dict):
+        return None
+
+    action = str(value.get("action", "")).strip().lower()
+    direct_aliases = {
+        "create_file": "write_text_file", "write_file": "write_text_file",
+        "save_file": "write_text_file", "create_text_file": "write_text_file",
+        "patch_file": "apply_text_patch",
+    }
+    if action in {"final", "answer", "respond"}:
+        message = value.get("message", value.get("response", value.get("content", "")))
+        return {"action": "final", "message": str(message)}
+    if action in direct_aliases:
+        arguments = value.get("arguments", value.get("parameters", value.get("input")))
+        if not isinstance(arguments, dict):
+            arguments = {
+                key: value[key] for key in ("path", "content", "old_text", "new_text")
+                if key in value
+            }
+        return {"action": "tool", "tool": direct_aliases[action], "arguments": arguments}
+
+    tool_call_actions = {"tool", "tool_call", "call_tool", "execute_tool", "function_call"}
+    tool = value.get("tool", value.get("tool_name", value.get("name")))
+    function = value.get("function")
+    if isinstance(function, dict):
+        tool = tool or function.get("name")
+    if action in tool_call_actions or (not action and isinstance(tool, str)):
+        arguments = value.get(
+            "arguments", value.get("parameters", value.get("input", value.get("args")))
+        )
+        if arguments is None and isinstance(function, dict):
+            arguments = function.get("arguments", {})
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                return {"action": "tool", "tool": tool, "arguments": {}}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        aliases = {
+            "create_file": "write_text_file", "write_file": "write_text_file",
+            "save_file": "write_text_file", "read_file": "read_text_file",
+            "list_files": "workspace_list", "list_directory": "workspace_list",
+        }
+        tool = aliases.get(str(tool), tool)
+        if isinstance(tool, str):
+            return {"action": "tool", "tool": tool, "arguments": arguments}
+    return value
 
 
 def _partial_final_message(raw: str) -> str:
@@ -242,12 +316,12 @@ class AgentRuntime:
                     else:
                         on_token(chunk)
                 raw_answer = "".join(chunks)
-                if catalogue and emitted == 0 and _decode_action(raw_answer) is None:
+                if catalogue and emitted == 0 and _decode_action(raw_answer, {item["name"] for item in catalogue}) is None:
                     on_token(raw_answer)
             else:
                 raw_answer = adapter.chat(messages)
                 if on_token:
-                    fallback_action = _decode_action(raw_answer) if catalogue else None
+                    fallback_action = _decode_action(raw_answer, {item["name"] for item in catalogue}) if catalogue else None
                     if fallback_action and fallback_action.get("action") == "final":
                         on_token(str(fallback_action.get("message", "")))
                     elif not catalogue or fallback_action is None:
@@ -260,7 +334,20 @@ class AgentRuntime:
                 break
 
             if action.get("action") != "tool":
-                answer = "GENESIS stopped because the model returned an unsupported action."
+                if action_recoveries < max_action_recoveries:
+                    action_recoveries += 1
+                    messages.append({
+                        "role": "system",
+                        "content": (
+                            "ACTION FORMAT ERROR. Your previous response was not a supported GENESIS action. "
+                            "Return exactly one JSON object, with no Markdown. Use either "
+                            '{"action":"tool","tool":"write_text_file","arguments":{"path":"hello.py","content":"print(\\\"Hello\\\")"}} '
+                            "or {\"action\":\"final\",\"message\":\"...\"}. "
+                            "Only use tool names from the supplied catalogue; do not invent action names."
+                        ),
+                    })
+                    continue
+                answer = "GENESIS could not interpret the model action after one correction attempt. No tool was executed."
                 activity.append({"type": "error", "detail": answer})
                 break
             if tool_steps >= self.max_tool_steps:
