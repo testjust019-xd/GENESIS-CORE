@@ -106,7 +106,13 @@ Studio is a first-party GENESIS interface, not the model provider's UI.
 - Missions, Memory, Skills (with benchmark evidence), Evolution (measured score timeline from `GET /api/evolution`) and System views
 - an inspector panel with approval cards for pending tool permissions
 
-The previous single-page interface remains at `/classic` and still hosts Knowledge, Research, Learning and Experiences until they are ported.
+- Library: indexed documents with search, plus web research where you approve each source before writing a cited report
+- Learn: courses and lessons with answer checking
+- Experiences (under Missions): evidence from past task attempts, reviewable and archivable
+- Evolution has a "Measure now" button that runs the core-basics suite on the current model (`POST /api/evolution/run`)
+- Tool approvals appear inline in the chat while a turn is paused; the turn resumes as soon as you approve or reject (denied automatically after 5 minutes)
+
+The previous single-page interface is still served at `/classic` as a fallback.
 
 ## Shared local API
 

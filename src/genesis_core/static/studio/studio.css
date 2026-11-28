@@ -372,3 +372,11 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14.5px; }
     transition-duration: .01ms !important;
   }
 }
+/* phase 2 */
+.row .lamp.bad { background: var(--coral); }
+.pagetext { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--seam); border-radius: var(--r-s, 10px); background: var(--tide); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.ask { margin: 8px 0 0 30px; max-width: 520px; }
+.ask > p { margin: 0 0 8px; color: var(--dusk); font-size: 14px; }
+.appr.inline { border-color: var(--state, var(--ember)); }
+.row .m a { color: var(--genesis); overflow-wrap: anywhere; }
+@media (min-width: 761px) { .rail { overflow-y: auto; scrollbar-width: none; } }
