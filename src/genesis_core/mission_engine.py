@@ -335,6 +335,7 @@ class MissionEngine:
             "experience_id": experience["id"],
             "context": context_pack["stats"],
             "context_sources": context_pack["items"],
+            "context_warnings": context_pack["warnings"],
         }
 
 
