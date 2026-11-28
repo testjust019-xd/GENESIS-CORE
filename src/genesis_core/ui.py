@@ -574,6 +574,7 @@ HELP_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
         ("/clear", "Clear the screen"),
         ("/export [path]", "Save this conversation as Markdown"),
         ("/avatar [style]", "Show or change the GENESIS avatar (orb, robot, owl, spark)"),
+        ("/workbench", "Open the full-screen terminal coding workspace"),
     ]),
     ("Models & tools", [
         ("/models", "Inspect local model runtimes"),
@@ -633,7 +634,7 @@ HELP_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
 ]
 
 SLASH_COMMANDS: list[str] = sorted({
-    "/new", "/sessions", "/open", "/history", "/clear", "/export", "/avatar", "/model", "/models", "/tools", "/tool",
+    "/new", "/sessions", "/open", "/history", "/clear", "/export", "/avatar", "/workbench", "/ui", "/model", "/models", "/tools", "/tool",
     "/approvals", "/approval", "/memory", "/knowledge", "/research", "/learn",
     "/missions", "/mission", "/eval", "/evolve", "/help", "/quit", "/exit",
 })
