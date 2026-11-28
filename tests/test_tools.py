@@ -169,14 +169,18 @@ def test_exact_text_patch_rejects_missing_ambiguous_and_escaping_targets(tmp_pat
     registry = build_core_registry(workspace)
     executor = ToolExecutor(registry, PermissionManager({"approval_capabilities": ["workspace_write"]}),
                             ApprovalStore(tmp_path / "state.db"))
+    ambiguous_args = {"path": "app.py", "old_text": "same", "new_text": "changed"}
+    pending = executor.execute("apply_text_patch", ambiguous_args)
+    approvals = executor.approvals
+    approvals.decide(pending.approval_id, approved=True)
     with pytest.raises(ToolError, match="exactly once"):
-        executor.execute("apply_text_patch", {
-            "path": "app.py", "old_text": "same", "new_text": "changed"
-        }, approval_id=None)
-    with pytest.raises(ToolPermissionError):
-        executor.execute("apply_text_patch", {
-            "path": "../outside.py", "old_text": "x", "new_text": "y"
-        }, approval_id="invalid")
+        executor.execute("apply_text_patch", ambiguous_args, approval_id=pending.approval_id)
+
+    escaping_args = {"path": "../outside.py", "old_text": "x", "new_text": "y"}
+    pending = executor.execute("apply_text_patch", escaping_args)
+    approvals.decide(pending.approval_id, approved=True)
+    with pytest.raises(ToolPermissionError, match="escapes"):
+        executor.execute("apply_text_patch", escaping_args, approval_id=pending.approval_id)
 
 
 def test_research_search_tool_is_approval_gated_and_returns_source_provenance(tmp_path):
