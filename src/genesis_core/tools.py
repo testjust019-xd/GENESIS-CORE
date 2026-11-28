@@ -304,6 +304,7 @@ def build_core_registry(workspace: str | Path) -> ToolRegistry:
         handler=lambda args: _read_workspace_file(root, args["path"]),
         capabilities=frozenset({"workspace_read"}),
     ))
+    _register_workspace_write_tools(registry, root)
     return registry
 
 
@@ -346,8 +347,9 @@ def _write_workspace_file(root: Path, relative: str, content: str) -> dict[str, 
         raise ToolError("File content exceeds the 256 KB write limit.")
     if path.exists() and not path.is_file():
         raise ToolError("Target path exists and is not a regular file.")
+    created = not path.exists()
     path.write_text(content, encoding="utf-8")
-    return {"path": relative, "bytes_written": len(encoded), "created": True}
+    return {"path": relative, "bytes_written": len(encoded), "created": created}
 
 
 def _create_workspace_directory(root: Path, relative: str) -> dict[str, str]:
