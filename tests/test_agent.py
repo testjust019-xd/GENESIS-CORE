@@ -94,3 +94,70 @@ def test_agent_injects_relevant_local_knowledge_with_citation(tmp_path):
     assert "SQLite" in recalled[0]
     assert "docs/architecture.md" in recalled[0]
     assert "chunk" in recalled[0]
+
+
+
+class SequenceAdapter:
+    config = SimpleNamespace(provider="fake-local", model="sequence-test")
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.seen_messages = []
+
+    def chat(self, messages):
+        self.seen_messages.append(list(messages))
+        return self.responses.pop(0)
+
+
+def test_decode_action_normalizes_common_local_model_formats():
+    from genesis_core.agent import _decode_action
+
+    action = _decode_action(
+        '```json\\n{"action":"create_file","path":"hello.py","content":"print(1)"}\\n```'
+    )
+    assert action == {
+        "action": "tool", "tool": "write_text_file",
+        "arguments": {"path": "hello.py", "content": "print(1)"},
+    }
+
+    action = _decode_action(
+        '{"action":"tool_call","name":"write_text_file","parameters":'
+        '{"path":"hello.py","content":"print(1)"}}'
+    )
+    assert action["tool"] == "write_text_file"
+    assert action["arguments"]["path"] == "hello.py"
+
+
+def test_agent_creates_file_from_direct_model_action_after_approval(tmp_path):
+    from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = StateStore(tmp_path / "genesis.db")
+    session = store.create_session()
+    adapter = SequenceAdapter([
+        '{"action":"create_file","path":"hello.py","content":"print(\\"Hello from GENESIS\\")\\n"}',
+        '{"action":"final","message":"hello.py a été créé et vérifié."}',
+    ])
+    approvals = ApprovalStore(store.database_path)
+    executor = ToolExecutor(build_core_registry(workspace), PermissionManager(), approvals)
+    runtime = AgentRuntime(store=store, adapter=adapter, tool_executor=executor)
+
+    reply = runtime.chat(session["id"], "Crée hello.py", on_approval=lambda request: True)
+
+    assert (workspace / "hello.py").read_text(encoding="utf-8") == 'print("Hello from GENESIS")\\n'
+    assert any(event.get("status") == "completed" for event in reply.activity)
+    assert "créé et vérifié" in reply.assistant_message["content"]
+
+
+def test_agent_retries_once_after_unsupported_action_format(tmp_path):
+    store = StateStore(tmp_path / "genesis.db")
+    session = store.create_session()
+    adapter = SequenceAdapter([
+        '{"action":"invented_operation","payload":{}}',
+        '{"action":"final","message":"Je peux répondre sans outil."}',
+    ])
+    AgentRuntime(store=store, adapter=adapter).chat(session["id"], "Salut")
+
+    assert len(adapter.seen_messages) == 2
+    assert "ACTION FORMAT ERROR" in adapter.seen_messages[1][-1]["content"]
