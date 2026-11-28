@@ -156,8 +156,10 @@ const VIEWS = {
   chat: { title: null, load: () => {} },
   missions: { title: 'Missions', load: renderMissions },
   memory: { title: 'Memory', load: renderMemory },
+  library: { title: 'Library', load: renderLibrary },
   skills: { title: 'Skills', load: renderSkills },
   artifacts: { title: 'Artifacts', load: renderArtifacts },
+  learn: { title: 'Learn', load: renderLearn },
   evolution: { title: 'Evolution', load: renderEvolution },
   system: { title: 'System', load: renderSystem },
 };
@@ -173,16 +175,19 @@ function go(view) {
   if (view !== 'chat') $('#title').textContent = VIEWS[view].title;
   else updateHeader();
   $('#subtitle').textContent = view === 'chat' ? subtitleText() : 'GENESIS Studio';
+  if (view !== 'chat') $('#view-' + view).scrollTop = 0;
   VIEWS[view].load();
   if (view === 'chat') $('#input').focus({ preventScroll: true });
   history.replaceState(null, '', '#' + view);
 }
 
 function updateHeader() {
+  if (app.view && app.view !== 'chat') return;
   const s = app.sessions.find(x => x.id === app.activeId);
   $('#title').textContent = s ? s.title : 'New conversation';
 }
 function subtitleText() {
+  if (app.view && app.view !== 'chat') return 'GENESIS Studio';
   const s = app.sessions.find(x => x.id === app.activeId);
   return s ? 'Updated ' + ago(s.updated_at) : 'Not started yet';
 }
@@ -303,12 +308,19 @@ async function send(text) {
           if (!rafPending) { rafPending = true; requestAnimationFrame(paint); }
         } else if (ev.type === 'activity') {
           addTool(ev.event);
+        } else if (ev.type === 'approval') {
+          const a = ev.approval;
+          const card = approvalCard({ id: a.id, tool_name: a.tool, reason: a.reason, arguments: a.arguments }, () => { card.remove(); setOrb('working'); });
+          card.classList.add('inline');
+          aiTurn.append(h('div', { class: 'ask' }, h('p', { text: 'GENESIS wants to run a tool and is waiting for you.' }), card));
+          setOrb('alert'); scrollDown(true); openInspector(false);
         } else if (ev.type === 'done') {
           if (typing.isConnected) typing.replaceWith(bubble);
           acc = (ev.assistant_message && ev.assistant_message.content) || acc;
           paint();
           const known = new Set(app.turnTools.map(t => (t.tool || '') + (t.status || '')));
           for (const a of ev.activity || []) if (a.type === 'tool' && !known.has((a.tool || '') + (a.status || ''))) addTool(a);
+          $$('.ask', aiTurn).forEach(n => n.remove());
           const needs = (ev.activity || []).some(a => /approval/.test(a.status || ''));
           if (needs) {
             aiTurn.append(h('div', { class: 'notice' }, h('p', { text: 'GENESIS needs your approval to continue.' }),
@@ -342,7 +354,9 @@ const COMMANDS = [
   { cmd: '/new', desc: 'Start a new conversation', run: () => newConversation() },
   { cmd: '/missions', desc: 'Open missions', run: () => go('missions') },
   { cmd: '/memory', desc: 'Open memory', run: () => go('memory') },
+  { cmd: '/library', desc: 'Documents and web research', run: () => go('library') },
   { cmd: '/skills', desc: 'Open skills', run: () => go('skills') },
+  { cmd: '/learn', desc: 'Courses and lessons', run: () => go('learn') },
   { cmd: '/evolution', desc: 'See how GENESIS is progressing', run: () => go('evolution') },
   { cmd: '/system', desc: 'Models, hardware and approvals', run: () => go('system') },
   { cmd: '/theme', desc: 'Switch light or dark', run: () => toggleTheme() },
@@ -443,9 +457,9 @@ function openPalette() {
   listSheet('Command palette', () => [
     { title: 'Go to', items: [
       { label: 'Chat', run: () => go('chat') }, { label: 'Missions', run: () => go('missions') },
-      { label: 'Memory', run: () => go('memory') }, { label: 'Skills', run: () => go('skills') },
+      { label: 'Memory', run: () => go('memory') }, { label: 'Library', hint: 'Documents and research', run: () => go('library') },
+      { label: 'Skills', run: () => go('skills') }, { label: 'Learn', run: () => go('learn') },
       { label: 'Evolution', run: () => go('evolution') }, { label: 'System', run: () => go('system') },
-      { label: 'Classic Studio', hint: 'Knowledge, research, learning', run: () => { location.href = '/classic'; } },
     ] },
     { title: 'Do', items: [
       { label: 'New conversation', run: newConversation },
@@ -483,8 +497,8 @@ function parseArgs(raw) { try { return JSON.stringify(typeof raw === 'string' ? 
 function approvalCard(a, onDone) {
   const decide = async decision => {
     try {
-      await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } });
-      toast(decision === 'approve' ? 'Approved. Ask again to run it.' : 'Rejected.', decision === 'approve' ? 'good' : '');
+      const r = await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } });
+      toast(decision === 'approve' ? (r.inline ? 'Approved' : 'Approved. Ask again to run it.') : 'Rejected', decision === 'approve' ? 'good' : '');
       await refreshApprovals();
       onDone && onDone();
     } catch (e) { toast(e.message, 'bad'); }
@@ -531,9 +545,11 @@ async function renderMissions() {
   page.append(h('div', { class: 'form' }, title, desc, h('div', {}, add)));
   const rows = h('div', { class: 'rows' });
   page.append(rows);
+  const exp = h('div');
   view.replaceChildren(page);
   let missions = [];
   try { missions = (await api('/api/missions')).missions; } catch (e) { toast(e.message, 'bad'); }
+  page.append(exp); drawExperiences(exp);
   if (!missions.length) { rows.replaceWith(empty('No missions yet', 'Create one above and GENESIS will plan the steps.')); return; }
   for (const m of missions) {
     const more = h('div', { class: 'more' }); more.hidden = true;
@@ -641,9 +657,18 @@ async function renderEvolution() {
   let d;
   try { d = await api('/api/evolution'); } catch (e) { page.append(empty('Could not load progress', e.message)); return; }
   const c = d.counts;
+  const runBtn = h('button', { class: 'btn primary', type: 'button', text: d.timeline.length ? 'Measure again' : 'Measure now', onclick: () => guard(runBtn, async () => {
+    runBtn.textContent = 'Measuring…'; setOrb('working');
+    try {
+      const { run } = await api('/api/evolution/run', { method: 'POST' });
+      toast(`Score ${Math.round(run.score * 100)}% on ${run.model}`, 'good');
+    } finally { setOrb(restingState()); }
+    renderEvolution();
+  }) });
+  page.append(h('div', { class: 'bar' }, runBtn, h('span', { style: 'color:var(--dusk);font-size:13px', text: 'Runs a short fixed set of tasks on your current model. It can take a minute.' })));
   page.append(h('p', { style: 'margin:0 0 18px;color:var(--dusk)' }, `${c.skills_active} active ${c.skills_active === 1 ? 'skill' : 'skills'} · ${c.memories} ${c.memories === 1 ? 'memory' : 'memories'} · ${c.documents} ${c.documents === 1 ? 'document' : 'documents'}`));
   if (!d.timeline.length) {
-    page.append(empty('No benchmark baseline yet', 'Run /eval run in the terminal to measure where GENESIS starts. Evidence review is available below.'));
+    page.append(empty('No benchmark baseline yet', 'Press Measure now to see where GENESIS starts. Evidence review is available below.'));
   } else {
     const last = d.timeline[d.timeline.length - 1], first = d.timeline[0];
     page.append(h('h3', { style: 'margin:0', text: `Baseline score: ${Math.round(last.score * 100)}%` }),
@@ -934,6 +959,186 @@ async function renderSystem() {
   page.append(app.approvals.length ? h('div', {}, app.approvals.map(a => approvalCard(a))) : h('p', { style: 'color:var(--dusk)', text: 'Nothing is waiting.' }));
   page.append(h('h3', { style: 'margin-top:26px', text: 'Tools' }), h('div', { class: 'tools', style: 'padding:0' }, s.available_tools.map(t => h('span', { class: 'tool', text: t }))));
   page.append(h('p', { style: 'margin-top:26px;color:var(--dusk);font-size:13px', text: `GENESIS CORE ${s.version}` }));
+}
+
+function tabs(items, current, onPick) {
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Section' });
+  for (const [val, label] of items) {
+    seg.append(h('button', { type: 'button', 'aria-pressed': String(val === current), text: label, onclick: e => {
+      $$('button', seg).forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+      onPick(val);
+    } }));
+  }
+  return seg;
+}
+const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
+
+// ---------- library: knowledge + research ----------
+async function renderLibrary() {
+  const view = $('#view-library');
+  const page = pageShell('Library', 'Documents GENESIS can search, and web research you review before it is trusted.');
+  const body = h('div');
+  const pick = which => { body.replaceChildren(); (which === 'research' ? drawResearch : drawKnowledge)(body); };
+  page.append(h('div', { class: 'bar' }, tabs([['knowledge', 'Documents'], ['research', 'Research']], app.libTab || 'knowledge', v => { app.libTab = v; pick(v); })), body);
+  view.replaceChildren(page);
+  pick(app.libTab || 'knowledge');
+}
+
+function drawKnowledge(box) {
+  const title = h('input', { placeholder: 'Document title', 'aria-label': 'Document title', maxlength: 240 });
+  const src = h('input', { placeholder: 'Where it came from (optional)', 'aria-label': 'Source', maxlength: 1000 });
+  const text = h('textarea', { rows: 4, placeholder: 'Paste text or Markdown to index', 'aria-label': 'Document text' });
+  const add = h('button', { class: 'btn primary', type: 'button', text: 'Index document', onclick: () => guard(add, async () => {
+    if (!title.value.trim() || !text.value.trim()) throw new Error('Add a title and some text.');
+    await api('/api/knowledge/documents', { method: 'POST', body: { title: title.value.trim(), content: text.value, source_uri: src.value.trim() } });
+    toast('Indexed', 'good'); title.value = text.value = src.value = ''; drawDocs();
+  }) });
+  const q = h('input', { type: 'search', placeholder: 'Search your documents', 'aria-label': 'Search documents' });
+  const found = h('div', { class: 'rows' });
+  const find = h('button', { class: 'btn', type: 'button', text: 'Search', onclick: () => guard(find, async () => {
+    if (!q.value.trim()) { q.focus(); return; }
+    const { results } = await api('/api/knowledge/search', { method: 'POST', body: { query: q.value.trim(), limit: 8 } });
+    found.replaceChildren(...(results.length ? results.map(r => h('div', { class: 'row' }, h('span', { class: 'lamp active' }), h('span', { class: 't', text: r.citation.title }), h('span'),
+      h('span', { class: 'm' }, r.excerpt || r.content || ''))) : [empty('No match', 'Nothing in your documents answers that yet.')]));
+  }) });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') find.click(); });
+  const docs = h('div', { class: 'rows' });
+  box.append(h('div', { class: 'form' }, title, src, text, h('div', {}, add)), h('div', { class: 'form' }, q, h('div', {}, find)), found, h('h3', { text: 'Indexed documents' }), docs);
+  async function drawDocs() {
+    docs.replaceChildren();
+    let list = [];
+    try { list = (await api('/api/knowledge/documents')).documents; } catch (e) { toast(e.message, 'bad'); }
+    if (!list.length) { docs.append(empty('No documents yet', 'Paste something above and GENESIS can cite it in answers.')); return; }
+    for (const d of list) docs.append(h('div', { class: 'row' }, h('span', { class: 'lamp active' }), h('span', { class: 't', text: d.title }),
+      h('div', { class: 'acts' }, h('button', { class: 'btn danger', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + d.title, onclick: async () => { try { await api('/api/knowledge/documents/' + d.id, { method: 'DELETE' }); drawDocs(); } catch (e) { toast(e.message, 'bad'); } } })),
+      h('span', { class: 'm' }, `${d.chunk_count} ${d.chunk_count === 1 ? 'passage' : 'passages'}${d.source_uri ? ' · ' + d.source_uri : ''}`)));
+  }
+  drawDocs();
+}
+
+function drawResearch(box) {
+  let runId = app.researchRun || null;
+  const q = h('input', { type: 'search', placeholder: 'What should GENESIS investigate?', 'aria-label': 'Research question', maxlength: 500 });
+  const note = h('p', { style: 'color:var(--dusk);font-size:14px;margin:6px 0 0', text: 'Without a search provider, GENESIS searches your own documents. Sources stay untrusted until you approve them.' });
+  const list = h('div', { class: 'rows' });
+  const report = h('div');
+  const focus = h('input', { placeholder: 'Focus for the summary (optional)', 'aria-label': 'Report focus', maxlength: 2000 });
+  const gen = h('button', { class: 'btn primary', type: 'button', text: 'Write cited report', onclick: () => guard(gen, async () => {
+    if (!runId) throw new Error('Search first, then approve a source.');
+    setOrb('working');
+    try {
+      const { report: r } = await api(`/api/research/runs/${runId}/report`, { method: 'POST', body: { question: focus.value } });
+      report.replaceChildren(h('h3', { text: r.title }), h('p', { text: r.summary }),
+        ...r.claims.map(c => h('p', {}, h('span', { class: 'pill', text: c.classification }), ' ' + c.text)),
+        ...(r.disagreements.length ? [h('h3', { text: 'Where sources disagree' }), ...r.disagreements.map(d => h('p', { text: d }))] : []),
+        ...(r.open_questions.length ? [h('h3', { text: 'Still open' }), ...r.open_questions.map(d => h('p', { text: d }))] : []),
+        h('p', { style: 'color:var(--dusk);font-size:13px', text: r.notice }),
+        h('div', {}, r.sources.map(s => h('div', {}, link(s.url, `${s.id} · ${s.title}`)))));
+    } finally { setOrb(restingState()); }
+  }) });
+  const filterVal = { v: 'pending' };
+  const seg = tabs([['pending', 'To review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['', 'All']], 'pending', v => { filterVal.v = v; drawSources(); });
+  const go1 = h('button', { class: 'btn primary', type: 'button', text: 'Search', onclick: () => guard(go1, async () => {
+    if (!q.value.trim()) { q.focus(); return; }
+    const { research } = await api('/api/research/search', { method: 'POST', body: { query: q.value.trim(), limit: 8 } });
+    runId = app.researchRun = research.id; filterVal.v = 'pending';
+    $$('button', seg).forEach((b, i) => b.setAttribute('aria-pressed', String(i === 0)));
+    note.textContent = `${research.source_count} ${research.source_count === 1 ? 'source' : 'sources'} found (${research.mode}). ${research.notice}`;
+    drawSources();
+  }) });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') go1.click(); });
+  box.append(h('div', { class: 'form' }, q, h('div', {}, go1)), note, h('div', { class: 'bar' }, seg), list,
+    h('h3', { text: 'Report' }), h('div', { class: 'form' }, focus, h('div', {}, gen)), report);
+  async function drawSources() {
+    list.replaceChildren();
+    let sources = [];
+    try { sources = (await api('/api/research/sources' + (filterVal.v ? '?review_status=' + filterVal.v : ''))).sources; } catch (e) { toast(e.message, 'bad'); }
+    if (!sources.length) { list.append(empty('No sources here', 'Ask a question above to collect sources, or switch the filter.')); return; }
+    for (const s of sources) {
+      const page = h('pre', { class: 'pagetext' }); page.hidden = true;
+      const acts = h('div', { class: 'acts' });
+      const read = h('button', { class: 'btn', type: 'button', text: s.page_fetched_at ? 'Refresh page' : 'Read page', onclick: () => guard(read, async () => {
+        const { page: p } = await api(`/api/research/sources/${s.id}/fetch`, { method: 'POST' });
+        page.textContent = p.text + '\n\n' + p.notice; page.hidden = false;
+      }) });
+      acts.append(read);
+      if (s.review_status === 'pending') for (const [label, decision, cls] of [['Approve', 'approved', 'primary'], ['Reject', 'rejected', 'danger']])
+        acts.append(h('button', { class: 'btn ' + cls, type: 'button', text: label, onclick: e => guard(e.currentTarget, async () => { await api(`/api/research/sources/${s.id}/review`, { method: 'POST', body: { decision } }); drawSources(); }) }));
+      list.append(h('div', { class: 'row' }, h('span', { class: 'lamp ' + (s.review_status === 'approved' ? 'active' : s.review_status === 'pending' ? 'pending' : '') }),
+        h('span', { class: 't', text: s.title }), acts,
+        h('span', { class: 'm' }, h('span', { class: 'pill', text: s.review_status }), s.snippet, ' ', link(s.url, s.url)), page));
+    }
+  }
+  drawSources();
+}
+
+// ---------- learn ----------
+async function renderLearn() {
+  const view = $('#view-learn');
+  const page = pageShell('Learn', 'Tell GENESIS what you want to learn. It builds short lessons and checks your answers.');
+  const goal = h('input', { placeholder: 'For example: JavaScript promises', 'aria-label': 'What do you want to learn?', maxlength: 1000 });
+  const make = h('button', { class: 'btn primary', type: 'button', text: 'Build a course', onclick: () => guard(make, async () => {
+    if (!goal.value.trim()) { goal.focus(); throw new Error('Say what you want to learn.'); }
+    setOrb('thinking');
+    try { const { course } = await api('/api/learning/courses', { method: 'POST', body: { goal: goal.value.trim() } }); app.course = course.id; toast('Course ready', 'good'); }
+    finally { setOrb(restingState()); }
+    renderLearn();
+  }) });
+  page.append(h('div', { class: 'form' }, goal, h('div', {}, make)));
+  const rows = h('div', { class: 'rows' }), detail = h('div');
+  page.append(rows, detail);
+  view.replaceChildren(page);
+  let courses = [];
+  try { courses = (await api('/api/learning/courses')).courses; } catch (e) { toast(e.message, 'bad'); }
+  if (!courses.length) { rows.replaceWith(empty('No courses yet', 'Describe a goal above to get your first lessons.')); return; }
+  for (const c of courses) rows.append(h('div', { class: 'row' }, h('span', { class: 'lamp ' + (app.course === c.id ? 'active' : '') }), h('span', { class: 't', text: c.title }),
+    h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', text: 'Open', onclick: () => { app.course = c.id; showCourse(c.id); } })),
+    h('span', { class: 'm' }, `${c.completed_lessons} done · ${c.xp} XP`)));
+  async function showCourse(id) {
+    const { course } = await api('/api/learning/courses/' + id);
+    const feedback = h('div'), answer = h('textarea', { rows: 4, placeholder: 'Write your answer', 'aria-label': 'Your answer' });
+    let lesson = null;
+    const prompt = h('p', { style: 'color:var(--dusk)', text: 'Pick a lesson to see its exercise.' });
+    const submit = h('button', { class: 'btn primary', type: 'button', text: 'Check my answer', disabled: true, onclick: () => guard(submit, async () => {
+      setOrb('thinking');
+      try {
+        const { assessment: a } = await api(`/api/learning/lessons/${lesson.id}/answer`, { method: 'POST', body: { answer: answer.value } });
+        feedback.replaceChildren(h('p', {}, h('span', { class: 'pill', text: a.score + '%' }), ' ' + (a.feedback || '')), a.next_step ? h('p', { style: 'color:var(--dusk)', text: a.next_step }) : '');
+        setOrb(a.score >= 70 ? 'happy' : 'idle', 2500);
+      } catch (e) { setOrb(restingState()); throw e; }
+    }) });
+    detail.replaceChildren(h('h3', { text: `${course.title} · ${course.progress_percent}%` }), h('p', { style: 'color:var(--dusk)', text: course.goal }),
+      h('div', { class: 'rows' }, course.lessons.map(l => h('div', { class: 'row' }, h('span', { class: 'lamp ' + (l.completed ? 'active' : '') }), h('span', { class: 't', text: `${l.position}. ${l.title}` }),
+        h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', text: 'Practise', onclick: () => { lesson = l; answer.value = ''; feedback.replaceChildren(); submit.disabled = false; prompt.textContent = l.prompt + (l.hints && l.hints.length ? '  Hints: ' + l.hints.join(' · ') : ''); answer.focus(); } })),
+        h('span', { class: 'm', text: l.completed ? 'Completed' : l.best_score ? `Best ${l.best_score}%` : 'Not tried' })))),
+      h('div', { class: 'form' }, prompt, answer, h('div', {}, submit)), feedback);
+  }
+  if (app.course && courses.some(c => c.id === app.course)) showCourse(app.course);
+}
+
+// ---------- experiences (inside missions) ----------
+async function drawExperiences(box) {
+  box.replaceChildren(h('h3', { style: 'margin-top:30px', text: 'What GENESIS has learned from missions' }),
+    h('p', { style: 'color:var(--dusk);margin:0 0 10px', text: 'Every task attempt is kept as evidence. Reviewing one does not make it true; it only marks that you looked at it.' }));
+  let items = [];
+  try { items = (await api('/api/experiences?limit=50')).experiences; } catch (e) { box.append(empty('Could not load', e.message)); return; }
+  if (!items.length) { box.append(empty('No attempts recorded', 'Run a mission step and its result is captured here.')); return; }
+  const rows = h('div', { class: 'rows' });
+  for (const x of items) {
+    const more = h('div', { class: 'more' }); more.hidden = true;
+    const setStatus = (label, status, cls) => h('button', { class: 'btn ' + cls, type: 'button', text: label, onclick: e => guard(e.currentTarget, async () => { await api('/api/experiences/' + x.id, { method: 'PATCH', body: { status } }); drawExperiences(box); }) });
+    const acts = h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', text: 'Evidence', onclick: async () => {
+      if (!more.hidden) { more.hidden = true; return; }
+      const { experience: e } = await api('/api/experiences/' + x.id);
+      more.replaceChildren(...[['Objective', e.objective], ['Observer summary', e.observer_summary]].filter(p => p[1]).map(([k, v]) => h('p', { style: 'margin:8px 0 0' }, h('b', { text: k + ': ' }), v)), h('pre', { class: 'pagetext', text: e.result || '' }));
+      more.hidden = false;
+    } }));
+    if (x.status === 'captured') acts.append(setStatus('Mark reviewed', 'reviewed', 'primary'));
+    if (x.status !== 'archived') acts.append(setStatus('Archive', 'archived', ''));
+    rows.append(h('div', { class: 'row' }, h('span', { class: 'lamp ' + (x.outcome === 'completed' ? 'active' : x.outcome === 'failed' ? 'bad' : 'pending') }), h('span', { class: 't', text: x.title }), acts,
+      h('span', { class: 'm' }, h('span', { class: 'pill', text: x.outcome }), h('span', { class: 'pill', text: x.status }), ago(x.created_at)), more));
+  }
+  box.append(rows);
 }
 
 async function refreshModelChip() {
