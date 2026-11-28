@@ -113,7 +113,7 @@ def test_decode_action_normalizes_common_local_model_formats():
     from genesis_core.agent import _decode_action
 
     action = _decode_action(
-        '```json\\n{"action":"create_file","path":"hello.py","content":"print(1)"}\\n```'
+        '```json\n{"action":"create_file","path":"hello.py","content":"print(1)"}\n```'
     )
     assert action == {
         "action": "tool", "tool": "write_text_file",
@@ -145,7 +145,7 @@ def test_agent_creates_file_from_direct_model_action_after_approval(tmp_path):
 
     reply = runtime.chat(session["id"], "Crée hello.py", on_approval=lambda request: True)
 
-    assert (workspace / "hello.py").read_text(encoding="utf-8") == 'print("Hello from GENESIS")\\n'
+    assert (workspace / "hello.py").read_text(encoding="utf-8") == 'print("Hello from GENESIS")\n'
     assert any(event.get("status") == "completed" for event in reply.activity)
     assert "créé et vérifié" in reply.assistant_message["content"]
 
