@@ -235,7 +235,7 @@ def test_python_file_write_includes_syntax_verification(tmp_path):
     registry = build_core_registry(workspace)
     approvals = ApprovalStore(tmp_path / "state.db")
     executor = ToolExecutor(registry, PermissionManager(), approvals)
-    args = {"path": "hello.py", "content": 'print("Hello from GENESIS")\\n'}
+    args = {"path": "hello.py", "content": 'print("Hello from GENESIS")\n'}
 
     pending = executor.execute("write_text_file", args)
     approvals.decide(pending.approval_id, approved=True)
@@ -251,7 +251,7 @@ def test_python_file_write_reports_syntax_error_without_executing(tmp_path):
     registry = build_core_registry(workspace)
     approvals = ApprovalStore(tmp_path / "state.db")
     executor = ToolExecutor(registry, PermissionManager(), approvals)
-    args = {"path": "broken.py", "content": "def broken(:\\n    pass\\n"}
+    args = {"path": "broken.py", "content": "def broken(:\n    pass\n"}
 
     pending = executor.execute("write_text_file", args)
     approvals.decide(pending.approval_id, approved=True)
@@ -266,7 +266,7 @@ def test_python_file_write_reports_syntax_error_without_executing(tmp_path):
 def test_verify_python_file_is_read_only_and_workspace_scoped(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "valid.py").write_text("value = 42\\n", encoding="utf-8")
+    (workspace / "valid.py").write_text("value = 42\n", encoding="utf-8")
     registry = build_core_registry(workspace)
     executor = ToolExecutor(registry, PermissionManager(), ApprovalStore(tmp_path / "state.db"))
 
