@@ -66,6 +66,8 @@ class ContextManager:
         for item in self.memories.search(query, limit=12):
             text = item["content"]
             score = self._score(query, text)
+            if not score:
+                continue
             candidates.append({
                 "kind": "memory", "score": score,
                 "text": self._clip(text, 700),
@@ -75,6 +77,8 @@ class ContextManager:
         for item in self.knowledge.search(query, limit=12):
             text = item.get("excerpt", "")
             score = self._score(query, item.get("title", "") + " " + text)
+            if not score:
+                continue
             citation = item.get("citation", {})
             candidates.append({
                 "kind": "knowledge", "score": score,
