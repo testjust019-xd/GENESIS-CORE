@@ -151,13 +151,20 @@ def test_agent_creates_file_from_direct_model_action_after_approval(tmp_path):
 
 
 def test_agent_retries_once_after_unsupported_action_format(tmp_path):
+    from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     store = StateStore(tmp_path / "genesis.db")
     session = store.create_session()
     adapter = SequenceAdapter([
         '{"action":"invented_operation","payload":{}}',
         '{"action":"final","message":"Je peux répondre sans outil."}',
     ])
-    AgentRuntime(store=store, adapter=adapter).chat(session["id"], "Salut")
+    executor = ToolExecutor(
+        build_core_registry(workspace), PermissionManager(), ApprovalStore(store.database_path)
+    )
+    AgentRuntime(store=store, adapter=adapter, tool_executor=executor).chat(session["id"], "Salut")
 
     assert len(adapter.seen_messages) == 2
     assert "ACTION FORMAT ERROR" in adapter.seen_messages[1][-1]["content"]
