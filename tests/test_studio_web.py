@@ -113,3 +113,41 @@ def test_evolution_api_proposes_reviewable_skill_draft(tmp_path, monkeypatch):
     assert reviewed["proposal"]["status"] == "accepted"
     draft = web.promote_evolution_proposal(proposal["id"])
     assert draft["skill"]["status"] == "draft"
+
+
+def test_inline_approval_unblocks_agent_thread():
+    import threading
+
+    result = {}
+    thread = threading.Thread(
+        target=lambda: result.update(ok=web._wait_inline_decision("apr-1", timeout=5))
+    )
+    thread.start()
+    for _ in range(100):
+        if "apr-1" in web._inline_approvals:
+            break
+        threading.Event().wait(0.02)
+    waiter = web._inline_approvals["apr-1"]
+    waiter["approved"] = True
+    waiter["event"].set()
+    thread.join(5)
+    assert result["ok"] is True
+    assert "apr-1" not in web._inline_approvals
+
+
+def test_inline_approval_times_out_as_denied():
+    assert web._wait_inline_decision("apr-2", timeout=0.05) is False
+    assert "apr-2" not in web._inline_approvals
+
+
+def test_benchmark_endpoint_reports_model_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise web.ModelError("no model running")
+
+    monkeypatch.setattr(web.evaluation_engine, "run_suite", boom)
+    with pytest.raises(HTTPException) as err:
+        web.run_benchmark()
+    assert err.value.status_code == 503
+    # the lock is released so a later run is possible
+    assert web._benchmark_lock.acquire(blocking=False)
+    web._benchmark_lock.release()

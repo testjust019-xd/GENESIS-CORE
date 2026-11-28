@@ -10,7 +10,7 @@ permission manager. The same registry is used by the TUI agent runtime.
 | --- | --- | --- | --- |
 | `time_now` | `clock` | read | Return UTC time |
 | `workspace_list` | `workspace_read` | read | List a workspace directory |
-| `read_text_file` | `workspace_read` | read | Read UTF-8 text up to 256 KB |
+| `read_text_file` | `workspace_read` | read | Read UTF-8 text up to 256 KB |\n| `verify_python_file` | `workspace_read` | read | Parse a workspace Python file for syntax errors without executing it |
 | `write_text_file` | `workspace_write` | write | Create or replace UTF-8 text up to 256 KB |
 | `create_directory` | `workspace_write` | write | Create a directory inside the workspace |
 | `apply_text_patch` | `workspace_write` | write | Replace one exact, unique text fragment in an existing UTF-8 file |
@@ -18,6 +18,8 @@ permission manager. The same registry is used by the TUI agent runtime.
 | `research_search` | `research_network` | network | Search configured providers or local knowledge; requires approval |
 
 All filesystem tools resolve paths and reject paths that escape the configured GENESIS workspace.
+Local-model action responses are normalized across common formats, including `tool_call`, `function_call`, `create_file` and `write_file` aliases, Markdown-fenced JSON, and nested `parameters`/`input` objects. If an action is still unsupported, GENESIS asks the model for one corrected response; it never executes an unknown operation.
+
 Write operations are never silently allowed by the default permission profile: the agent creates
 a durable approval request and the interactive TUI asks the user before executing it. Approval
 is bound to the exact tool name and arguments, and can be used only once. Declined operations
@@ -53,7 +55,7 @@ then repeat the exact `/tool` command to consume that one-time approval.
   The fragment must match exactly once; ambiguous or missing matches are rejected. It is
   approval-gated like every other workspace write.
 
-The agent can now research and make bounded code edits, but it does not execute the resulting code.
+The agent can now research and make bounded code edits. Creating or patching a `.py` file automatically adds a Python AST syntax check to the tool result; the agent can also call `verify_python_file` on an existing file. A failed syntax check reports the line and error without executing the file. This check does not prove runtime behavior, imports, types, or logical correctness. GENESIS does not execute the resulting code.
 
 ## Deliberate boundaries
 

@@ -365,3 +365,47 @@ def test_mission_execution_receives_bounded_retrieved_context(tmp_path):
     prompt = "\\n".join(message["content"] for message in adapter.calls[0])
     assert "RELEVANT GENESIS CONTEXT" in prompt
     assert "SQLite design note" in prompt
+
+
+def test_mission_scheduler_skips_tasks_with_unmet_dependencies(tmp_path):
+    state = StateStore(tmp_path / "genesis.db")
+    missions = MissionStore(state)
+    mission = missions.create("Dependency-aware mission")
+    adapter = ScriptedAdapter([
+        json.dumps({"tasks": [
+            {"title": "Blocked prerequisite", "instructions": "Check the unavailable dependency."},
+            {"title": "Dependent task", "instructions": "Use prerequisite output.", "dependencies": [1]},
+            {"title": "Independent task", "instructions": "Check an independent detail."},
+        ]}),
+        "The prerequisite cannot be completed because access is unavailable.",
+        json.dumps({"status": "blocked", "summary": "Required access is unavailable."}),
+        "The independent detail was checked successfully.",
+        json.dumps({"status": "completed", "summary": "The independent check is complete."}),
+    ])
+    engine = MissionEngine(state, missions, AgentRuntime(store=state, adapter=adapter))
+
+    first = engine.run_next(mission["id"])
+    assert first["task"]["position"] == 1
+    assert first["task"]["status"] == "blocked"
+
+    second = engine.run_next(mission["id"])
+    assert second["task"]["position"] == 3
+    assert second["task"]["status"] == "completed"
+    tasks = missions.list_tasks(mission["id"])
+    assert tasks[1]["status"] == "planned"
+    assert tasks[1]["dependencies"] == [1]
+
+
+def test_planner_rejects_forward_or_cyclic_dependencies(tmp_path):
+    state = StateStore(tmp_path / "genesis.db")
+    missions = MissionStore(state)
+    mission = missions.create("Invalid dependency graph")
+    adapter = ScriptedAdapter([json.dumps({"tasks": [
+        {"title": "First", "instructions": "Do first.", "dependencies": [2]},
+        {"title": "Second", "instructions": "Do second."},
+    ]})])
+    engine = MissionEngine(state, missions, AgentRuntime(store=state, adapter=adapter))
+
+    with pytest.raises(MissionEngineError, match="earlier task numbers"):
+        engine.plan(mission["id"])
+    assert missions.list_tasks(mission["id"]) == []
