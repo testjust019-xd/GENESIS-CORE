@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "tui":
+    if args.command is None:\n        from genesis_core.launcher import choose_interface, collect_profile\n        if not sys.stdin.isatty():\n            parser.print_help()\n            return 0\n        settings = read_settings()\n        if not settings.get("first_run_completed"):\n            collect_profile()\n        destination = choose_interface()\n        if destination == "quit":\n            return 0\n        if destination == "setup":\n            return run_setup()\n        if destination == "tui":\n            run_first_start_if_needed()\n            from genesis_core.tui import run_tui\n            return run_tui()\n        args.command = "studio"\n        args.host, args.port = "127.0.0.1", 8765\n    if args.command == "tui":
         run_first_start_if_needed()
         from genesis_core.tui import run_tui
         return run_tui()
