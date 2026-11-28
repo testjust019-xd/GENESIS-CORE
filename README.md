@@ -17,7 +17,7 @@ GENESIS CORE is its own agent environment. Ollama, llama.cpp and LM Studio are i
 
 ## What is GENESIS?
 
-- **Terminal workspace:** an interactive TUI and command-line setup.
+- **Terminal workspace:** an interactive TUI, full-screen nano-style workbench and command-line setup.
 - **Browser Studio:** chat, missions, memory, skills, system status and artifact workspace.
 - **Artifact Engine:** create, edit, preview and save small HTML/CSS/JavaScript experiences locally.
 - **Agent runtime:** bounded planning, tool use, task execution and observation.
@@ -117,6 +117,7 @@ genesis setup
 genesis test
 genesis init
 genesis tui
+# Inside the TUI, open the full-screen workbench with /workbench
 genesis studio
 ```
 
