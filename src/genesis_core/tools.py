@@ -276,9 +276,6 @@ class ToolExecutor:
 
 def build_core_registry(workspace: str | Path, research_engine: Any | None = None) -> ToolRegistry:
     """Create safe built-ins; filesystem access is confined to workspace."""
-    if research_engine is None:
-        from genesis_core.research import ResearchEngine
-        research_engine = ResearchEngine()
     root = Path(workspace).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     registry = ToolRegistry()
@@ -307,28 +304,30 @@ def build_core_registry(workspace: str | Path, research_engine: Any | None = Non
         handler=lambda args: _read_workspace_file(root, args["path"]),
         capabilities=frozenset({"workspace_read"}),
     ))
-    registry.register(ToolSpec(
-        name="research_search",
-        description="Search configured web providers or local GENESIS knowledge; network searches require user approval.",
-        parameters={"type": "object", "properties": {
-            "query": {"type": "string", "maxLength": 500},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 10}},
-            "required": ["query"], "additionalProperties": False},
-        handler=lambda args: _run_research_search(research_engine, args),
-        capabilities=frozenset({"research_network"}), risk="network", timeout_seconds=30,
-    ))
-    registry.register(ToolSpec(
-        name="research_sources",
-        description="List locally stored research sources, optionally filtered by review status.",
-        parameters={"type": "object", "properties": {
-            "review_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
-            "additionalProperties": False},
-        handler=lambda args: research_engine.list_sources(
-            review_status=args.get("review_status")
-        )[:args.get("limit", 20)],
-        capabilities=frozenset({"workspace_read"}),
-    ))
+    if research_engine is not None:
+        registry.register(ToolSpec(
+            name="research_search",
+            description="Search configured web providers or local GENESIS knowledge; network searches require user approval.",
+            parameters={"type": "object", "properties": {
+                "query": {"type": "string", "maxLength": 500},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10}},
+                "required": ["query"], "additionalProperties": False},
+            handler=lambda args: _run_research_search(research_engine, args),
+            capabilities=frozenset({"research_network"}), risk="network", timeout_seconds=30,
+        ))
+        registry.register(ToolSpec(
+            name="research_sources",
+            description="List locally stored research sources, optionally filtered by review status.",
+            parameters={"type": "object", "properties": {
+                "review_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                "additionalProperties": False},
+            handler=lambda args: research_engine.list_sources(
+                review_status=args.get("review_status")
+            )[:args.get("limit", 20)],
+            capabilities=frozenset({"workspace_read"}),
+        ))
+    
     _register_workspace_write_tools(registry, root)
     return registry
 
