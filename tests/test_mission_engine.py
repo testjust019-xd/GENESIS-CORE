@@ -6,6 +6,7 @@ import pytest
 from genesis_core.agent import AgentRuntime
 from genesis_core.mission_engine import MissionEngine, MissionEngineError
 from genesis_core.missions import MissionStore
+from genesis_core.knowledge import KnowledgeStore
 from genesis_core.state import StateStore
 
 
@@ -335,3 +336,32 @@ def test_mission_execution_uses_task_specialist_and_keeps_runtime_permissions(tm
     assert "SPECIALIST ROLE: Researcher" in adapter.calls[0][-1]["content"]
     assert result["task"]["status"] == "completed"
     assert result["task"]["result"].startswith("[Specialist: researcher]")
+
+
+def test_mission_execution_receives_bounded_retrieved_context(tmp_path):
+    state = StateStore(tmp_path / "genesis.db")
+    missions = MissionStore(state)
+    mission = missions.create("Review local database architecture", "Review SQLite persistence.")
+    session = state.create_session("Mission: database architecture")
+    tasks = missions.save_plan(mission["id"], session["id"], [
+        {"title": "Inspect SQLite persistence", "instructions": "Review SQLite storage behavior."}
+    ])
+    KnowledgeStore(state).ingest_text(
+        "SQLite design note",
+        "SQLite persistence uses transactions and a local database file.",
+        source_uri="docs/storage.md",
+    )
+    adapter = ScriptedAdapter([
+        "SQLite persistence uses transactions and a local database file.",
+        json.dumps({"status": "completed", "summary": "The storage behavior is supported by the local design note."}),
+    ])
+    engine = MissionEngine(state, missions, AgentRuntime(store=state, adapter=adapter))
+
+    result = engine.run_next(mission["id"])
+
+    assert result["task"]["status"] == "completed"
+    assert result["context"]["selected"] >= 1
+    assert any(item["kind"] == "knowledge" for item in result["context_sources"])
+    prompt = "\\n".join(message["content"] for message in adapter.calls[0])
+    assert "RELEVANT GENESIS CONTEXT" in prompt
+    assert "SQLite design note" in prompt
