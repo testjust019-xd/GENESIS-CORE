@@ -85,6 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     model_set.add_argument("provider", choices=["ollama", "llama_cpp", "lm_studio"])
     model_set.add_argument("name", help="model identifier reported by the provider")
     model_set.add_argument("--url", help="custom provider base URL")
+    provision = subparsers.add_parser("provision", help="install or start every tool GENESIS uses")
+    provision.add_argument("--check", action="store_true", help="only report what is missing")
+    provision.add_argument("--no-searxng", action="store_true", help="skip the Docker-based search engine")
     subparsers.add_parser("tui", help="open the interactive GENESIS terminal workspace")
     serve = subparsers.add_parser("studio", aliases=["serve"], help="open GENESIS Studio in your browser")
     serve.add_argument("--host", default="127.0.0.1", help="bind address (default: localhost only)")
@@ -95,8 +98,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "provision":
+        from genesis_core import provisioning
+        steps = provisioning.provision_all(
+            report=lambda m: print(m), searxng=not args.no_searxng, check_only=args.check)
+        print("GENESIS CORE — TOOLS\n" + provisioning.format_steps(steps))
+        return 1 if any(step.status == "failed" for step in steps) else 0
     if args.command == "tui":
         run_first_start_if_needed()
+        from genesis_core import provisioning
+        for step in provisioning.startup_tasks(report=lambda m: print(m), interactive=sys.stdin.isatty()):
+            print(f"  {step.name}: {step.status} {step.detail}".rstrip())
         from genesis_core.tui import run_tui
         return run_tui()
     if args.command == "doctor":
@@ -180,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command in {"studio", "serve"}:
         run_first_start_if_needed()
+        from genesis_core import provisioning
+        if provisioning.auto_enabled() and not provisioning.extra_available("web"):
+            provisioning.ensure_extra("web", report=lambda m: print(m))
         try:
             import uvicorn
         except ImportError:

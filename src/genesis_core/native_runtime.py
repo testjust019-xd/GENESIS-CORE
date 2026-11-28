@@ -42,7 +42,9 @@ def find_engine(env: dict[str, str] | None = None) -> str | None:
         found = shutil.which(name)
         if found:
             return found
-    return None
+    from genesis_core.provisioning import find_installed_engine
+
+    return find_installed_engine()
 
 
 def free_port() -> int:
@@ -93,9 +95,14 @@ class NativeRuntime:
         self.stop()
         self.port = free_port()
         self.model_path = model_path
+        import os
+
+        env = dict(os.environ)
+        engine_dir = str(Path(self.engine).resolve().parent)
+        env["LD_LIBRARY_PATH"] = engine_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         self.process = subprocess.Popen(
             build_command(self.engine, model_path, self.port, context, threads),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env,
         )
         if not self._registered:
             atexit.register(self.stop)
