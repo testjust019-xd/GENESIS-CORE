@@ -247,7 +247,7 @@ def run_workbench(
         draw()
         while True:
             key = screen.get_wch()
-            if key in (curses.KEY_F10, 17, ord("q")) and state["focus"] != "input":
+            if key in (curses.KEY_F10, 17) or (key == ord("q") and state["focus"] != "input"):
                 break
             if key == curses.KEY_F1:
                 notice("Enter sends · Tab switches pane · F10 exits · q exits when focus is not input")
