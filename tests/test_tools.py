@@ -226,3 +226,54 @@ def test_research_sources_tool_is_local_read_only(tmp_path):
     result = executor.execute("research_sources", {"review_status": "pending"})
     assert result.status == "completed"
     assert result.output == [{"id": "one", "review_status": "pending"}]
+
+
+
+def test_python_file_write_includes_syntax_verification(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_core_registry(workspace)
+    approvals = ApprovalStore(tmp_path / "state.db")
+    executor = ToolExecutor(registry, PermissionManager(), approvals)
+    args = {"path": "hello.py", "content": 'print("Hello from GENESIS")\\n'}
+
+    pending = executor.execute("write_text_file", args)
+    approvals.decide(pending.approval_id, approved=True)
+    result = executor.execute("write_text_file", args, approval_id=pending.approval_id)
+
+    assert result.output["verification"]["valid"] is True
+    assert result.output["verification"]["check"] == "python_ast"
+
+
+def test_python_file_write_reports_syntax_error_without_executing(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_core_registry(workspace)
+    approvals = ApprovalStore(tmp_path / "state.db")
+    executor = ToolExecutor(registry, PermissionManager(), approvals)
+    args = {"path": "broken.py", "content": "def broken(:\\n    pass\\n"}
+
+    pending = executor.execute("write_text_file", args)
+    approvals.decide(pending.approval_id, approved=True)
+    result = executor.execute("write_text_file", args, approval_id=pending.approval_id)
+
+    verification = result.output["verification"]
+    assert verification["valid"] is False
+    assert verification["line"] == 1
+    assert verification["error"]
+
+
+def test_verify_python_file_is_read_only_and_workspace_scoped(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "valid.py").write_text("value = 42\\n", encoding="utf-8")
+    registry = build_core_registry(workspace)
+    executor = ToolExecutor(registry, PermissionManager(), ApprovalStore(tmp_path / "state.db"))
+
+    result = executor.execute("verify_python_file", {"path": "valid.py"})
+    assert result.status == "completed"
+    assert result.output["valid"] is True
+    with pytest.raises(ToolPermissionError):
+        executor.execute("verify_python_file", {"path": "../outside.py"})
+    with pytest.raises(ToolError, match="only accepts .py"):
+        executor.execute("verify_python_file", {"path": "valid.txt"})
