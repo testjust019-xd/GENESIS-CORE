@@ -150,7 +150,7 @@ class ContextManager:
             return empty
 
         selected_profile = self._infer_profile(query, profile)
-        base_tokens = max(100, min(int(max_tokens or self.max_tokens), 6000))
+        base_tokens = max(300, min(int(max_tokens or self.max_tokens), 6000))
         token_budget = max(100, min(6000, round(base_tokens * self.PROFILES[selected_profile])))
         # Reserve space for the safety/provenance header and conflict notes.
         char_budget = max(800, min(self.max_chars, token_budget * 4) - 400)
