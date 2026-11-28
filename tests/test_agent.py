@@ -168,3 +168,31 @@ def test_agent_retries_once_after_unsupported_action_format(tmp_path):
 
     assert len(adapter.seen_messages) == 2
     assert "ACTION FORMAT ERROR" in adapter.seen_messages[1][-1]["content"]
+
+
+def test_decode_action_accepts_registered_tool_name_as_action():
+    from genesis_core.agent import _decode_action
+
+    action = _decode_action(
+        '{"action":"write_text_file","path":"hello.py","content":"print(1)"}',
+        {"write_text_file", "verify_python_file"},
+    )
+    assert action == {
+        "action": "tool",
+        "tool": "write_text_file",
+        "arguments": {"path": "hello.py", "content": "print(1)"},
+    }
+
+
+def test_decode_action_accepts_registered_verification_tool_as_action():
+    from genesis_core.agent import _decode_action
+
+    action = _decode_action(
+        '{"action":"verify_python_file","path":"hello.py"}',
+        {"write_text_file", "verify_python_file"},
+    )
+    assert action == {
+        "action": "tool",
+        "tool": "verify_python_file",
+        "arguments": {"path": "hello.py"},
+    }
