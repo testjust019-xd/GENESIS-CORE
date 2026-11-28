@@ -210,3 +210,5 @@ The initial bounded, provenance-aware mission context retrieval is documented in
 
 
 Context Intelligence now adapts mission context budgets by task profile and emits heuristic conflict-review hints. See [`docs/CONTEXT_MANAGER.md`](docs/CONTEXT_MANAGER.md) for limits and trust boundaries.
+
+See [Evolution Feedback Loop](docs/EVOLUTION_FEEDBACK_LOOP.md) for evidence-based improvement diagnostics.
