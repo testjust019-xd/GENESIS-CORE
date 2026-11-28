@@ -135,14 +135,20 @@ def _decode_action(content: str, tool_names: set[str] | None = None) -> dict[str
     if action in {"final", "answer", "respond"}:
         message = value.get("message", value.get("response", value.get("content", "")))
         return {"action": "final", "message": str(message)}
-    if action in direct_aliases:
-        arguments = value.get("arguments", value.get("parameters", value.get("input")))
+    if action in direct_aliases or (tool_names is not None and action in tool_names):
+        tool_name = direct_aliases.get(action, action)
+        arguments = value.get("arguments", value.get("parameters", value.get("input", value.get("args"))))
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                return {"action": "tool", "tool": tool_name, "arguments": {}}
         if not isinstance(arguments, dict):
             arguments = {
-                key: value[key] for key in ("path", "content", "old_text", "new_text")
-                if key in value
+                key: item for key, item in value.items()
+                if key not in {"action", "tool", "tool_name", "name", "function"}
             }
-        return {"action": "tool", "tool": direct_aliases[action], "arguments": arguments}
+        return {"action": "tool", "tool": tool_name, "arguments": arguments}
 
     if not action and "tool" not in value and "tool_name" not in value and "function" not in value:
         for key in ("message", "response", "answer", "content", "text", "reply"):
