@@ -38,7 +38,17 @@ def _parse_plan_document(raw: str) -> dict[str, Any]:
             raise MissionEngineError(f"Task {index} has no valid title.")
         if not isinstance(instructions, str) or not instructions.strip():
             raise MissionEngineError(f"Task {index} has no valid instructions.")
-        tasks.append({"title": title.strip()[:160], "instructions": instructions.strip()[:4000]})
+        dependencies = item.get("dependencies", [])
+        if not isinstance(dependencies, list) or any(
+            isinstance(dep, bool) or not isinstance(dep, int) for dep in dependencies
+        ):
+            raise MissionEngineError(f"Task {index} dependencies must be a list of earlier task numbers.")
+        if len(set(dependencies)) != len(dependencies) or any(dep < 1 or dep >= index for dep in dependencies):
+            raise MissionEngineError(f"Task {index} may depend only on unique earlier task numbers.")
+        tasks.append({
+            "title": title.strip()[:160], "instructions": instructions.strip()[:4000],
+            "dependencies": sorted(dependencies),
+        })
 
     def clean_list(key: str, limit: int = 8) -> list[str]:
         value = payload.get(key, [])
@@ -91,8 +101,8 @@ class MissionEngine:
             "Design a practical plan for this objective. Return ONLY JSON with this shape: "
             '{"summary":"approach","success_criteria":["observable result"],'
             '"assumptions":["assumption"],"risks":["risk"],'
-            '"tasks":[{"title":"short step title","instructions":"specific, verifiable action"}]}. '
-            f"Create 1 to {MAX_MISSION_TASKS} ordered tasks. Each task needs a clear output "
+            '"tasks":[{"title":"short step title","instructions":"specific, verifiable action","dependencies":[1]}]}. '
+            f"Create 1 to {MAX_MISSION_TASKS} tasks. dependencies lists earlier 1-based task numbers that must finish first; use [] when independent. Each task needs a clear output "
             "and verification condition. Identify prerequisites in task order. Do not claim "
             "to execute anything. Objective:\n" + objective
         )
@@ -244,11 +254,18 @@ class MissionEngine:
             tasks = planned["tasks"]
             mission = planned["mission"]
 
-        task = next((item for item in tasks if item["status"] in {"planned", "blocked", "running"}), None)
+        completed_positions = {item["position"] for item in tasks if item["status"] == "completed"}
+        task = next((
+            item for item in tasks
+            if item["status"] in {"planned", "blocked", "running"}
+            and all(dep in completed_positions for dep in item.get("dependencies", []))
+        ), None)
         was_interrupted = bool(task and task["status"] == "running")
         if task is None:
             if all(item["status"] == "completed" for item in tasks):
                 mission = self.missions.set_status(mission_id, "completed")
+            elif any(item["status"] in {"planned", "running"} for item in tasks):
+                mission = self.missions.set_status(mission_id, "blocked")
             return {"mission": mission, "task": None, "tasks": self.missions.list_tasks(mission_id)}
 
         session_id = mission.get("session_id")
