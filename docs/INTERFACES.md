@@ -59,6 +59,25 @@ The TUI uses a dependency-free presentation layer (standard library only, so it 
 - grouped, filterable help (`/help <text>`) and `/clear`
 - colour is disabled automatically when output is not a terminal or `NO_COLOR` is set
 
+
+### Full-screen Workbench (/workbench)
+
+The TUI can open a separate full-screen, keyboard-driven workspace using the terminal alternate
+screen (the same terminal behavior used by editors such as nano). Exiting returns to the original
+terminal view.
+
+- Left pane: confined project/workspace browser; directories open with Enter, Backspace moves up,
+  and regular text files can be previewed.
+- Main pane: shared conversation history, streamed model output and tool activity.
+- Bottom input: type a task and press Enter; Tab switches between the file pane and chat input.
+- F1 help, F5 refresh, Page Up/Page Down scroll, F10 exits; /quit also exits from the input.
+- Tool approvals are shown inside the workbench and require an explicit y or n.
+- Uses the existing AgentRuntime, Research Engine, ToolExecutor, approvals and SQLite session;
+  it does not create a second agent or a separate conversation database.
+- The file browser is read-only in this first version. The agent's own file changes remain subject
+  to the existing workspace approval policy.
+- Requires an interactive terminal with curses support; otherwise the normal TUI remains available.
+
 ## GENESIS Studio
 
 The graphical interface is launched locally through a command such as `genesis studio` and opened in the user's browser. It should provide:
