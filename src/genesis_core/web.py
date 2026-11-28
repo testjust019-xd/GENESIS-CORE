@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from genesis_core import __version__
 from genesis_core.config import get_search_settings, set_search_settings
 from genesis_core.agent import AgentRuntime, ModelError, build_default_tool_executor
+from genesis_core.artifacts import ArtifactError, ArtifactStore
 from genesis_core.hardware import inspect_hardware
 from genesis_core.models import discover_runtimes
 from genesis_core.missions import MissionError, MissionStore
@@ -25,7 +26,7 @@ from genesis_core.knowledge import KnowledgeError, KnowledgeStore
 from genesis_core.research import ResearchEngine, ResearchError
 from genesis_core.research_intelligence import ResearchIntelligence, ResearchIntelligenceError
 from genesis_core.learning import LearningEngine, LearningError
-from genesis_core.evaluation import EvaluationEngine
+from genesis_core.evaluation import EvaluationEngine, EvaluationError
 from genesis_core.experience import ExperienceError, ExperienceStore
 from genesis_core.evolution import EvolutionEngine, EvolutionError
 from genesis_core.evolution_feedback import EvolutionFeedbackEngine, FeedbackError
@@ -53,6 +54,13 @@ feedback_engine = EvolutionFeedbackEngine(store, evaluation_engine, experience_s
 STUDIO_DIR = Path(__file__).parent / "static" / "studio"
 STUDIO_FILES = {"studio.css": "text/css", "studio.js": "application/javascript"}
 skill_store = SkillStore(store.database_path, {item['name'] for item in tool_executor.registry.list()})
+artifact_store = ArtifactStore(store.database_path)
+
+
+class ArtifactInput(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default='', max_length=500)
+    html: str = Field(min_length=1, max_length=200000)
 
 
 class CollaborationInput(BaseModel):
@@ -162,6 +170,46 @@ class MemoryInput(BaseModel):
     confidence: float = Field(default=0.8, ge=0, le=1)
 
 
+@app.get("/api/artifacts")
+def list_artifacts() -> dict:
+    return {"artifacts": artifact_store.list()}
+
+
+@app.post("/api/artifacts")
+def create_artifact(payload: ArtifactInput) -> dict:
+    try:
+        return {"artifact": artifact_store.create(payload.title, payload.html, payload.description)}
+    except ArtifactError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/artifacts/{artifact_id}")
+def get_artifact(artifact_id: str) -> dict:
+    item = artifact_store.get(artifact_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    return {"artifact": item}
+
+
+@app.put("/api/artifacts/{artifact_id}")
+def update_artifact(artifact_id: str, payload: ArtifactInput) -> dict:
+    try:
+        return {"artifact": artifact_store.update(artifact_id, payload.title, payload.html, payload.description)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Artifact not found") from exc
+    except ArtifactError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/api/artifacts/{artifact_id}")
+def delete_artifact(artifact_id: str) -> dict:
+    try:
+        artifact_store.delete(artifact_id)
+        return {"deleted": artifact_id}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Artifact not found") from exc
+
+
 @app.get("/api/status")
 def status() -> dict:
     return {
@@ -243,6 +291,24 @@ def add_message(session_id: str, payload: MessageInput) -> dict:
     }
 
 
+INLINE_APPROVAL_TIMEOUT = 300.0
+_inline_approvals: dict[str, dict] = {}
+_inline_lock = threading.Lock()
+
+
+def _wait_inline_decision(approval_id: str, timeout: float | None = None) -> bool:
+    """Block the agent thread until the browser decides, or deny on timeout."""
+    waiter = {"event": threading.Event(), "approved": False}
+    with _inline_lock:
+        _inline_approvals[approval_id] = waiter
+    try:
+        waiter["event"].wait(INLINE_APPROVAL_TIMEOUT if timeout is None else timeout)
+        return bool(waiter["approved"]) and waiter["event"].is_set()
+    finally:
+        with _inline_lock:
+            _inline_approvals.pop(approval_id, None)
+
+
 @app.post("/api/sessions/{session_id}/messages/stream")
 def stream_message(session_id: str, payload: MessageInput):
     if not store.get_session(session_id):
@@ -253,11 +319,16 @@ def stream_message(session_id: str, payload: MessageInput):
     def publish(token: str) -> None:
         events.put({"type": "delta", "content": token})
 
+    def ask_in_browser(request: dict) -> bool:
+        events.put({"type": "approval", "approval": request})
+        return _wait_inline_decision(request["id"])
+
     def run_agent() -> None:
         try:
             reply = agent.chat(
                 session_id, payload.content, on_token=publish,
                 on_activity=lambda event: events.put({"type": "activity", "event": event}),
+                on_approval=ask_in_browser,
             )
             events.put({
                 "type": "done",
@@ -823,8 +894,16 @@ class ApprovalDecisionInput(BaseModel):
 def decide_approval(approval_id: str, payload: ApprovalDecisionInput) -> dict:
     if payload.decision not in {"approve", "reject"}:
         raise HTTPException(status_code=422, detail="Decision must be approve or reject")
+    approved = payload.decision == "approve"
+    with _inline_lock:
+        waiter = _inline_approvals.get(approval_id)
+    if waiter is not None:
+        # A turn is paused on this request: the agent records the decision itself.
+        waiter["approved"] = approved
+        waiter["event"].set()
+        return {"approval": approval_store.get(approval_id), "inline": True}
     try:
-        item = approval_store.decide(approval_id, approved=payload.decision == "approve")
+        item = approval_store.decide(approval_id, approved=approved)
         return {"approval": item}
     except ToolError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -849,6 +928,25 @@ def evolution() -> dict:
             "documents": len(knowledge_store.list_documents()),
         },
     }
+
+
+_benchmark_lock = threading.Lock()
+
+
+@app.post("/api/evolution/run")
+def run_benchmark() -> dict:
+    """Measure the current model on the core-basics suite and record a baseline run."""
+    if not _benchmark_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A benchmark is already running.")
+    try:
+        run = evaluation_engine.run_suite("core-basics", label="baseline")
+        return {"run": {key: value for key, value in run.items() if key != "results"}}
+    except EvaluationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ModelError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        _benchmark_lock.release()
 
 
 @app.get("/", response_class=FileResponse)

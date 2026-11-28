@@ -28,6 +28,7 @@ from genesis_core.skills import SkillError, SkillStore
 from genesis_core import __version__, ui
 from genesis_core.state import StateStore
 from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
+from genesis_core.workbench import run_workbench
 
 
 def _model_label() -> str:
@@ -70,15 +71,15 @@ def run_tui() -> int:
     missions = MissionStore(state=store)
     genesis_home = Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis"))
     approvals = ApprovalStore(store.database_path)
-    tool_registry = build_core_registry(genesis_home / "workspace")
+    knowledge = KnowledgeStore(store)
+    research = ResearchEngine(store, knowledge)
+    tool_registry = build_core_registry(genesis_home / "workspace", research_engine=research)
     tool_executor = ToolExecutor(tool_registry, PermissionManager(), approvals)
     agent = AgentRuntime(store=store, tool_executor=tool_executor)
     multi_agent = MultiAgentEngine(store)
     mission_engine = MissionEngine(store, missions, agent, multi_agent=multi_agent)
     memories = MemoryStore(store)
     conversation_memory = ConversationMemoryEngine(store, memories)
-    knowledge = KnowledgeStore(store)
-    research = ResearchEngine(store, knowledge)
     research_intelligence = ResearchIntelligence(store)
     learning = LearningEngine(store)
     skills = SkillStore(store.database_path, {item['name'] for item in tool_registry.list()})
@@ -231,6 +232,13 @@ def run_tui() -> int:
             return 0
         if command == "/help":
             print(ui.render_help(" ".join(args)))
+        elif command in {"/workbench", "/ui"}:
+            ensure_model()
+            if not run_workbench(
+                agent, store, current, genesis_home / "workspace", model_label,
+            ):
+                print(ui.warn("Full-screen workbench needs a real interactive terminal (TTY)."))
+                print(ui.paint("  Try again in a local terminal, SSH session, or Codespaces terminal.", "dim"))
         elif command == "/clear":
             ui.clear_screen()
         elif command == "/avatar":

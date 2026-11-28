@@ -5,6 +5,7 @@ No shell execution or arbitrary code evaluation is provided.
 """
 from __future__ import annotations
 
+import ast
 import json
 import sqlite3
 import uuid
@@ -274,8 +275,8 @@ class ToolExecutor:
         return ToolResult(name, "completed", output=output)
 
 
-def build_core_registry(workspace: str | Path) -> ToolRegistry:
-    """Create safe built-ins; all filesystem access is confined to workspace."""
+def build_core_registry(workspace: str | Path, research_engine: Any | None = None) -> ToolRegistry:
+    """Create safe built-ins; filesystem access is confined to workspace."""
     root = Path(workspace).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     registry = ToolRegistry()
@@ -304,7 +305,44 @@ def build_core_registry(workspace: str | Path) -> ToolRegistry:
         handler=lambda args: _read_workspace_file(root, args["path"]),
         capabilities=frozenset({"workspace_read"}),
     ))
+    if research_engine is not None:
+        registry.register(ToolSpec(
+            name="research_search",
+            description="Search configured web providers or local GENESIS knowledge; every research search requires user approval.",
+            parameters={"type": "object", "properties": {
+                "query": {"type": "string", "maxLength": 500},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10}},
+                "required": ["query"], "additionalProperties": False},
+            handler=lambda args: _run_research_search(research_engine, args),
+            capabilities=frozenset({"research_network"}), risk="network", timeout_seconds=30,
+        ))
+        registry.register(ToolSpec(
+            name="research_sources",
+            description="List locally stored research sources, optionally filtered by review status.",
+            parameters={"type": "object", "properties": {
+                "review_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                "additionalProperties": False},
+            handler=lambda args: research_engine.list_sources(
+                review_status=args.get("review_status")
+            )[:args.get("limit", 20)],
+            capabilities=frozenset({"workspace_read"}),
+        ))
+    
+    _register_workspace_write_tools(registry, root)
     return registry
+
+
+def _run_research_search(engine: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = engine.search(arguments["query"], arguments.get("limit", 8))
+    return {
+        "run_id": result["id"], "mode": result["mode"], "provider": result["provider"],
+        "source_count": result["source_count"], "notice": result["notice"],
+        "sources": [{
+            "id": source["id"], "title": source["title"], "url": source["url"],
+            "snippet": source["snippet"], "review_status": source["review_status"],
+        } for source in result["sources"]],
+    }
 
 
 def _safe_path(root: Path, relative: str) -> Path:
@@ -332,6 +370,146 @@ def _read_workspace_file(root: Path, relative: str) -> dict[str, str]:
         return {"path": relative, "content": path.read_text(encoding="utf-8")}
     except UnicodeDecodeError as exc:
         raise ToolError("File is not valid UTF-8 text.") from exc
+
+
+def _verify_python_file(root: Path, relative: str) -> dict[str, Any]:
+    """Parse a workspace Python file without executing it."""
+    path = _safe_path(root, relative)
+    if path == root:
+        raise ToolError("Python verification target must be a file inside the workspace.")
+    if path.suffix.lower() != ".py":
+        raise ToolError("Python verification only accepts .py files.")
+    if not path.is_file():
+        raise ToolError("Python verification target must be an existing workspace file.")
+    if path.stat().st_size > 256 * 1024:
+        raise ToolError("Python file exceeds the 256 KB verification limit.")
+    try:
+        source = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError("Python file is not valid UTF-8 text.") from exc
+    try:
+        tree = ast.parse(source, filename=relative)
+    except SyntaxError as exc:
+        return {
+            "path": relative, "valid": False, "check": "python_ast",
+            "error": exc.msg, "line": exc.lineno, "column": exc.offset,
+            "notice": "Syntax only; the file was not executed.",
+        }
+    return {
+        "path": relative, "valid": True, "check": "python_ast",
+        "top_level_definitions": [
+            node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ],
+        "import_count": sum(isinstance(node, (ast.Import, ast.ImportFrom)) for node in ast.walk(tree)),
+        "notice": "Python syntax is valid. Runtime behavior and logic were not tested; the file was not executed.",
+    }
+
+
+def _write_workspace_file(root: Path, relative: str, content: str) -> dict[str, Any]:
+    """Create or replace a UTF-8 text file inside the workspace."""
+    path = _safe_path(root, relative)
+    if path == root:
+        raise ToolError("A file path is required.")
+    if not path.parent.is_dir():
+        raise ToolError("Parent directory does not exist; create it first.")
+    encoded = content.encode("utf-8")
+    if len(encoded) > 256 * 1024:
+        raise ToolError("File content exceeds the 256 KB write limit.")
+    if path.exists() and not path.is_file():
+        raise ToolError("Target path exists and is not a regular file.")
+    created = not path.exists()
+    path.write_text(content, encoding="utf-8")
+    result = {"path": relative, "bytes_written": len(encoded), "created": created}
+    if path.suffix.lower() == ".py":
+        result["verification"] = _verify_python_file(root, relative)
+    return result
+
+
+def _create_workspace_directory(root: Path, relative: str) -> dict[str, str]:
+    """Create one directory inside the workspace; parent must already exist."""
+    path = _safe_path(root, relative)
+    if path == root:
+        raise ToolError("Choose a directory name inside the workspace.")
+    if not path.parent.is_dir():
+        raise ToolError("Parent directory does not exist.")
+    path.mkdir(exist_ok=True)
+    if not path.is_dir():
+        raise ToolError("Target path exists and is not a directory.")
+    return {"path": relative, "status": "created"}
+
+
+def _apply_workspace_patch(root: Path, relative: str, old_text: str, new_text: str) -> dict[str, Any]:
+    """Replace one exact, unique text fragment in a workspace file."""
+    path = _safe_path(root, relative)
+    if path == root or not path.is_file():
+        raise ToolError("Patch target must be an existing workspace file.")
+    if path.stat().st_size > 256 * 1024:
+        raise ToolError("Patch target exceeds the 256 KB limit.")
+    try:
+        original = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError("Patch target is not valid UTF-8 text.") from exc
+    if not old_text:
+        raise ToolError("Patch search text cannot be empty.")
+    matches = original.count(old_text)
+    if matches != 1:
+        raise ToolError(f"Patch must match exactly once; found {matches} matches.")
+    updated = original.replace(old_text, new_text, 1)
+    if updated == original:
+        raise ToolError("Patch does not change the file.")
+    if len(updated.encode("utf-8")) > 256 * 1024:
+        raise ToolError("Patched file exceeds the 256 KB limit.")
+    path.write_text(updated, encoding="utf-8")
+    result = {"path": relative, "bytes_written": len(updated.encode("utf-8")),
+              "replaced_characters": len(old_text), "status": "patched"}
+    if path.suffix.lower() == ".py":
+        result["verification"] = _verify_python_file(root, relative)
+    return result
+
+
+def _register_workspace_write_tools(registry: ToolRegistry, root: Path) -> None:
+    registry.register(ToolSpec(
+        name="verify_python_file",
+        description="Check Python syntax in an existing workspace .py file without executing it.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500}},
+            "required": ["path"], "additionalProperties": False},
+        handler=lambda args: _verify_python_file(root, args["path"]),
+        capabilities=frozenset({"workspace_read"}),
+    ))
+    registry.register(ToolSpec(
+        name="apply_text_patch",
+        description="Replace one exact, unique text fragment in an existing workspace file; requires user approval.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500},
+            "old_text": {"type": "string", "maxLength": 262144},
+            "new_text": {"type": "string", "maxLength": 262144}},
+            "required": ["path", "old_text", "new_text"], "additionalProperties": False},
+        handler=lambda args: _apply_workspace_patch(
+            root, args["path"], args["old_text"], args["new_text"]
+        ),
+        capabilities=frozenset({"workspace_write"}), risk="write",
+    ))
+    registry.register(ToolSpec(
+        name="write_text_file",
+        description="Create or replace a UTF-8 text file inside the GENESIS workspace (max 256 KB); requires user approval.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500},
+            "content": {"type": "string", "maxLength": 262144}},
+            "required": ["path", "content"], "additionalProperties": False},
+        handler=lambda args: _write_workspace_file(root, args["path"], args["content"]),
+        capabilities=frozenset({"workspace_write"}), risk="write",
+    ))
+    registry.register(ToolSpec(
+        name="create_directory",
+        description="Create a directory inside the GENESIS workspace; requires user approval.",
+        parameters={"type": "object", "properties": {
+            "path": {"type": "string", "maxLength": 500}},
+            "required": ["path"], "additionalProperties": False},
+        handler=lambda args: _create_workspace_directory(root, args["path"]),
+        capabilities=frozenset({"workspace_write"}), risk="write",
+    ))
 
 
 __all__ = [

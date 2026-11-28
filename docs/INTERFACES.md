@@ -59,6 +59,25 @@ The TUI uses a dependency-free presentation layer (standard library only, so it 
 - grouped, filterable help (`/help <text>`) and `/clear`
 - colour is disabled automatically when output is not a terminal or `NO_COLOR` is set
 
+
+### Full-screen Workbench (/workbench)
+
+The TUI can open a separate full-screen, keyboard-driven workspace using the terminal alternate
+screen (the same terminal behavior used by editors such as nano). Exiting returns to the original
+terminal view.
+
+- Left pane: confined project/workspace browser; directories open with Enter, Backspace moves up,
+  and regular text files can be previewed.
+- Main pane: shared conversation history, streamed model output and tool activity.
+- Bottom input: type a task and press Enter; Tab switches between the file pane and chat input.
+- F1 help, F5 refresh, Page Up/Page Down scroll, F10 exits; /quit also exits from the input.
+- Tool approvals are shown inside the workbench and require an explicit y or n.
+- Uses the existing AgentRuntime, Research Engine, ToolExecutor, approvals and SQLite session;
+  it does not create a second agent or a separate conversation database.
+- The file browser is read-only in this first version. The agent's own file changes remain subject
+  to the existing workspace approval policy.
+- Requires an interactive terminal with curses support; otherwise the normal TUI remains available.
+
 ## GENESIS Studio
 
 The graphical interface is launched locally through a command such as `genesis studio` and opened in the user's browser. It should provide:
@@ -87,7 +106,13 @@ Studio is a first-party GENESIS interface, not the model provider's UI.
 - Missions, Memory, Skills (with benchmark evidence), Evolution (measured score timeline from `GET /api/evolution`) and System views
 - an inspector panel with approval cards for pending tool permissions
 
-The previous single-page interface remains at `/classic` and still hosts Knowledge, Research, Learning and Experiences until they are ported.
+- Library: indexed documents with search, plus web research where you approve each source before writing a cited report
+- Learn: courses and lessons with answer checking
+- Experiences (under Missions): evidence from past task attempts, reviewable and archivable
+- Evolution has a "Measure now" button that runs the core-basics suite on the current model (`POST /api/evolution/run`)
+- Tool approvals appear inline in the chat while a turn is paused; the turn resumes as soon as you approve or reject (denied automatically after 5 minutes)
+
+The previous single-page interface is still served at `/classic` as a fallback.
 
 ## Shared local API
 

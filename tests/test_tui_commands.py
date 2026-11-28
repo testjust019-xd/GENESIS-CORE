@@ -172,8 +172,8 @@ def test_approve_always_skips_next_prompt(monkeypatch, tmp_path):
     registry_holder = {}
     real_build = tui.build_core_registry
 
-    def build(workspace):
-        registry = real_build(workspace)
+    def build(workspace, **kwargs):
+        registry = real_build(workspace, **kwargs)
         registry.register(ToolSpec(
             "write_note", "Write a note", {"type": "object", "properties": {}, "additionalProperties": False},
             lambda _a: calls.append(1) or {"ok": True},
@@ -214,3 +214,19 @@ def test_approve_always_skips_next_prompt(monkeypatch, tmp_path):
     assert calls == [1, 1], out
     assert "auto-approved for this session" in out
     assert sum("Allow?" in p for p in prompts) == 1
+
+
+def test_workbench_command_uses_fullscreen_ui_and_returns_to_prompt(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(tui, "run_workbench", lambda agent, store, session, workspace, model, on_model_ready=None: calls.append((session, workspace, model)) or True)
+    out = run_session(monkeypatch, tmp_path, ["/workbench", "/quit"])
+    assert calls
+    assert calls[0][0]
+    assert calls[0][1].name == "workspace"
+    assert "needs a real interactive terminal" not in out
+
+
+def test_workbench_command_reports_non_tty_fallback(monkeypatch, tmp_path):
+    monkeypatch.setattr(tui, "run_workbench", lambda *args, **kwargs: False)
+    out = run_session(monkeypatch, tmp_path, ["/ui", "/quit"])
+    assert "needs a real interactive terminal" in out

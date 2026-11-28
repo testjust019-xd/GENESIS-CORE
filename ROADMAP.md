@@ -37,7 +37,7 @@ This roadmap describes intended work. A feature is complete only when implemente
 - [x] Structured mission plans with summaries, success criteria, assumptions and risks (initial)
 - [x] Adaptive replanning after blocked tasks while preserving completed work (initial)
 - [x] Persistent mission plan revision history (initial)
-- [ ] Dependency-aware scheduling and parallel-safe task groups
+- [x] Dependency-aware task scheduling with persisted prerequisites and blocked-task skipping (initial)\n- [ ] Parallel-safe task groups
 - [ ] Plan quality scoring and outcome-based evaluation
 - [x] Initial tool registry with JSON-schema subset validation and duplicate protection
 - [x] Initial read-only workspace tools (directory listing and UTF-8 file reading, path-confined)
@@ -59,7 +59,7 @@ This roadmap describes intended work. A feature is complete only when implemente
 - [x] Studio experience explorer with outcome/status filters, evidence detail and review/archive controls
 - [x] Initial exact-context experience grouping and human-reviewed lesson proposals (provenance retained; no automatic promotion)
 - [x] User-triggered conversation memory proposals with exact user-message evidence and explicit review (initial)
-- [ ] Verified conversation/session summarisation into episodic memory
+- [x] Initial bounded mission context pack across active memory, local knowledge, reviewed experiences and relevant conversation history (provenance + character budget)\n- [ ] Verified conversation/session summarisation into episodic memory
 - [x] Initial user-directed learning curricula and persistent practice attempts
 - [x] Initial curriculum generation from user learning goals
 - [ ] Gap analysis and adaptive curriculum generation
@@ -97,6 +97,7 @@ This roadmap describes intended work. A feature is complete only when implemente
 - [x] Source provenance, URL deduplication and pending/approved/rejected review states
 - [x] TUI, Studio and API research workflows (initial)
 - [x] Bounded public web page retrieval and text extraction with URL/redirect validation (initial)
+- [x] Approval-gated Research Engine access from the agent tool catalogue
 - [x] Initial multi-source synthesis with validated source-ID citations (human-approved sources only)
 - [ ] Automated source freshness and cross-check signals
 - [ ] PDF / document extraction
@@ -139,6 +140,17 @@ This roadmap describes intended work. A feature is complete only when implemente
 - [x] Mission task execution routed through task-specific specialist prompts with the primary model (initial)
 - [ ] Optional multi-model specialist network
 - [ ] Extension catalogue and signing / trust metadata
+
+## Milestone 9 — Artifact Engine
+- [x] Local artifact storage in the shared SQLite database
+- [x] Studio HTML/CSS/JavaScript editor with debounced live sandboxed preview
+- [x] Artifact editor keyboard shortcuts, unsaved-change guards and source-size feedback
+- [x] Responsive Artifact workspace with subtle motion and reduced-motion support
+- [x] Artifact create, list, open, update and delete API
+- [x] Restrictive preview CSP and iframe isolation without same-origin privileges
+- [ ] Agent-assisted artifact generation with explicit review
+- [ ] Version history, export and reusable artifact templates
+- [ ] Optional controlled preview of local project assets
 
 ## Design constraints
 - Local-first and usable without an API key.

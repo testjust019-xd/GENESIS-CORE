@@ -574,6 +574,7 @@ HELP_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
         ("/clear", "Clear the screen"),
         ("/export [path]", "Save this conversation as Markdown"),
         ("/avatar [style]", "Show or change the GENESIS avatar (orb, robot, owl, spark)"),
+        ("/workbench", "Open the full-screen terminal coding workspace"),
     ]),
     ("Models & tools", [
         ("/models", "Inspect local model runtimes"),
@@ -581,7 +582,7 @@ HELP_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
         ("/model install [n | hf:repo/file]", "Download a model directly (no Ollama)"),
         ("/model use [n | file]", "Start a downloaded model"),
         ("/tools", "List available agent tools"),
-        ("/tool <name> [json]", "Run one tool directly"),
+        ("/tool <name> [json]", "Run one tool directly; writes require approval"),
         ("/approvals", "List pending tool approvals"),
         ("/approval <id> approve|reject", "Decide a pending approval"),
     ]),
@@ -633,7 +634,7 @@ HELP_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
 ]
 
 SLASH_COMMANDS: list[str] = sorted({
-    "/new", "/sessions", "/open", "/history", "/clear", "/export", "/avatar", "/model", "/models", "/tools", "/tool",
+    "/new", "/sessions", "/open", "/history", "/clear", "/export", "/avatar", "/workbench", "/ui", "/model", "/models", "/tools", "/tool",
     "/approvals", "/approval", "/memory", "/knowledge", "/research", "/learn",
     "/missions", "/mission", "/eval", "/evolve", "/help", "/quit", "/exit",
 })
