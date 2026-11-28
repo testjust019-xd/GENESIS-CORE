@@ -18,7 +18,7 @@ permission manager. The same registry is used by the TUI agent runtime.
 | `research_search` | `research_network` | network | Search configured providers or local knowledge; requires approval |
 
 All filesystem tools resolve paths and reject paths that escape the configured GENESIS workspace.
-Write operations are never silently allowed by the default permission profile: the agent creates
+Local-model action responses are normalized across common formats, including `tool_call`, `function_call`, `create_file` and `write_file` aliases, Markdown-fenced JSON, and nested `parameters`/ `input` objects. If an action is still unsupported, GENESIS asks the model for one corrected response; it never executes an unknown operation.\n\nWrite operations are never silently allowed by the default permission profile: the agent creates
 a durable approval request and the interactive TUI asks the user before executing it. Approval
 is bound to the exact tool name and arguments, and can be used only once. Declined operations
 are not executed.
