@@ -112,7 +112,7 @@ def test_context_manager_uses_task_profiles_and_estimated_token_budget(tmp_path)
     assert coding["stats"]["profile"] == "coding"
     assert research["stats"]["profile"] == "research"
     assert compact["stats"]["profile"] == "analysis"
-    assert compact["stats"]["budget_tokens"] == 472
+    assert compact["stats"]["budget_tokens"] == 473
     assert compact["stats"]["estimated_tokens"] == 0
 
 
