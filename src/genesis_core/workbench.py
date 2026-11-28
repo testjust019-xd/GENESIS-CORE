@@ -244,9 +244,13 @@ def run_workbench(
                 draw()
 
         notice("Ready · local-first · approvals enabled")
+        screen.timeout(-1)  # blocking reads, whatever a previous curses screen configured
         draw()
         while True:
-            key = screen.get_wch()
+            try:
+                key = screen.get_wch()
+            except curses.error:
+                continue  # no input yet (can happen after a resize)
             if key in (curses.KEY_F10, 17) or (key == ord("q") and state["focus"] != "input"):
                 break
             if key == curses.KEY_F1:
@@ -303,5 +307,7 @@ def run_workbench(
     try:
         curses.wrapper(_main)
         return True
+    except KeyboardInterrupt:
+        return True  # Ctrl+C simply leaves the workbench
     except (curses.error, OSError, AttributeError):
         return False

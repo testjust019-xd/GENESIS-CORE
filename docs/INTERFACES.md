@@ -137,3 +137,16 @@ Ollama, llama.cpp, LM Studio, Hugging Face runtimes, and remote APIs are interch
 2. Build the TUI as the first usable client.
 3. Build Studio against the same contracts.
 4. Add parity tests so shared tasks and state behave consistently in both clients.
+
+
+## Launcher and first-run setup
+
+Running `genesis` in a terminal opens GENESIS's own full-screen app (curses alternate screen, so your shell is restored untouched on exit):
+
+1. **Choose an interface**: Terminal or Web (Studio in your browser). "Remember my choice" saves it; `genesis launch --ask` asks again, `--terminal` / `--web` skip the question.
+2. **First-run setup** (once): your name, how you heard about GENESIS, the autonomy level, plugins (listed as "soon"), then a model picked from a hardware-aware list. Choosing a model starts the install: the language engine, the model download with a progress bar, the Python extras, and a private SearXNG when Docker is available. Tips rotate while it runs, and Esc cancels (partial downloads resume).
+3. **Workspace**: the full-screen workbench (chat plus workspace browser) opens when setup ends.
+
+Autonomy levels map to permission profiles: *Careful* asks before every change and network request, *Balanced* lets GENESIS edit files in its own workspace, *Trusted* also lets it use web search. Explicit deny rules always win.
+
+`genesis tui` (classic prompt) and `genesis studio` (web) still work directly. Without a TTY, bare `genesis` prints the help.

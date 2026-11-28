@@ -144,6 +144,9 @@ class PermissionManager:
         allowed = set(self.profile.get("allow_capabilities", ["workspace_read", "clock"]))
         if spec.risk == "read" and spec.capabilities <= allowed:
             return PermissionDecision("allow", "Read-only capability is allowed by profile.")
+        auto = set(self.profile.get("auto_allow_capabilities", []))
+        if auto and spec.capabilities and spec.capabilities <= auto:
+            return PermissionDecision("allow", "Allowed automatically by the chosen autonomy level.")
         approval = set(self.profile.get("approval_capabilities", []))
         if spec.capabilities & approval or spec.risk != "read":
             return PermissionDecision("approval_required", "This action requires user approval.")
