@@ -156,6 +156,7 @@ const VIEWS = {
   chat: { title: null, load: () => {} },
   missions: { title: 'Missions', load: renderMissions },
   memory: { title: 'Memory', load: renderMemory },
+  files: { title: 'Files', load: renderFiles },
   library: { title: 'Library', load: renderLibrary },
   skills: { title: 'Skills', load: renderSkills },
   artifacts: { title: 'Artifacts', load: renderArtifacts },
@@ -494,6 +495,23 @@ function renderTurnTools() {
 
 function parseArgs(raw) { try { return JSON.stringify(typeof raw === 'string' ? JSON.parse(raw) : raw, null, 2); } catch { return String(raw); } }
 
+
+// Shows the exact change for file-writing tools; other tools show their arguments.
+function diffBox(a) {
+  let args = null;
+  try { args = typeof a.arguments === 'string' ? JSON.parse(a.arguments) : a.arguments; } catch { args = null; }
+  const raw = h('code', { text: parseArgs(a.arguments) });
+  if (!args || typeof args.path !== 'string' || typeof args.content !== 'string') return raw;
+  const box = h('div', { class: 'diff-wrap' }, h('small', { class: 'sub', style: 'color:var(--dusk)', text: 'Checking the change…' }));
+  api('/api/workspace/diff', { method: 'POST', body: { path: args.path, content: args.content } }).then(d => {
+    box.replaceChildren(
+      h('div', { class: 'diff-head' }, h('b', { text: d.path }), h('span', { class: 'tag ' + (d.is_new ? 'ok' : ''), text: d.is_new ? 'New file' : 'Modified' })),
+      d.unchanged ? h('p', { class: 'sub', style: 'color:var(--dusk);margin:6px 0 0', text: 'No changes: the file already has this content.' })
+        : h('pre', { class: 'diff' }, d.lines.map(l => h('span', { class: 'dl ' + l.kind, text: l.text + '\n' }))));
+  }).catch(() => box.replaceChildren(raw));
+  return box;
+}
+
 function approvalCard(a, onDone) {
   const decide = async decision => {
     try {
@@ -505,7 +523,7 @@ function approvalCard(a, onDone) {
   };
   return h('div', { class: 'appr' },
     h('strong', { text: a.tool_name }), a.reason ? h('div', { class: 'sub', style: 'color:var(--dusk);font-size:13px', text: a.reason }) : null,
-    h('code', { text: parseArgs(a.arguments) }),
+    diffBox(a),
     h('div', { class: 'acts' },
       h('button', { class: 'btn primary', type: 'button', text: 'Approve', onclick: () => decide('approve') }),
       h('button', { class: 'btn danger', type: 'button', text: 'Reject', onclick: () => decide('reject') })));
@@ -520,6 +538,67 @@ async function refreshApprovals() {
   box.replaceChildren(...(n ? app.approvals.map(a => approvalCard(a)) : [h('p', { style: 'color:var(--dusk);font-size:14px;margin:0', text: 'Nothing is waiting for approval.' })]));
   if (!app.busy) setOrb(restingState());
   if (app.view === 'system') renderSystem();
+}
+
+
+// ---------- files ----------
+const fileState = { path: '', open: null };
+
+function fmtSize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+
+async function renderFiles() {
+  const box = $('#view-files');
+  const page = pageShell('Files', 'What GENESIS can see and change. It works inside this folder only.');
+  box.replaceChildren(page);
+  const layout = h('div', { class: 'files' });
+  const list = h('div', { class: 'files-list', role: 'navigation', 'aria-label': 'Workspace files' });
+  const viewer = h('div', { class: 'files-view', 'aria-live': 'polite' });
+  layout.append(list, viewer);
+  page.append(layout);
+
+  const showFile = async path => {
+    fileState.open = path;
+    viewer.replaceChildren(h('p', { class: 'sub', style: 'color:var(--dusk)', text: 'Opening…' }));
+    try {
+      const f = await api('/api/workspace/file?path=' + encodeURIComponent(path));
+      const rows = f.content.split('\n');
+      if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
+      viewer.replaceChildren(
+        h('div', { class: 'fv-head' },
+          h('div', {}, h('b', { text: f.name }), h('small', { text: ' ' + fmtSize(f.size) + ' · ' + rows.length + ' lines' })),
+          h('div', { class: 'acts' },
+            h('button', { class: 'btn', type: 'button', text: 'Copy', onclick: () => navigator.clipboard.writeText(f.content).then(() => toast('Copied', 'good'), () => toast('Copy failed', 'bad')) }),
+            h('button', { class: 'btn primary', type: 'button', text: 'Ask GENESIS', onclick: () => { go('chat'); const i = $('#input'); i.value = `Read ${f.path} and explain what it does.`; autosize(); $('#send').disabled = false; i.focus(); } }))),
+        h('div', { class: 'code' },
+          h('pre', { class: 'gutter', 'aria-hidden': 'true', text: rows.map((_, i) => i + 1).join('\n') }),
+          h('pre', { class: 'src', tabindex: '0', 'aria-label': 'Contents of ' + f.name, text: f.content })));
+    } catch (e) {
+      viewer.replaceChildren(empty('Cannot open this file', e.message));
+    }
+    $$('.fl-item', list).forEach(el => el.classList.toggle('sel', el.dataset.path === path));
+  };
+
+  const showDir = async path => {
+    fileState.path = path;
+    try {
+      const d = await api('/api/workspace/tree?path=' + encodeURIComponent(path));
+      const parts = path ? path.split('/') : [];
+      const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Path' },
+        h('button', { type: 'button', text: 'workspace', onclick: () => showDir('') }),
+        parts.map((part, i) => [' / ', h('button', { type: 'button', text: part, onclick: () => showDir(parts.slice(0, i + 1).join('/')) })]));
+      const rows = d.entries.map(en => h('button', {
+        type: 'button', class: 'fl-item' + (en.path === fileState.open ? ' sel' : ''), dataset: { path: en.path },
+        onclick: () => en.type === 'dir' ? showDir(en.path) : showFile(en.path),
+      }, h('span', { class: 'ic', 'aria-hidden': 'true', text: en.type === 'dir' ? '▸' : '·' }), h('span', { class: 'nm', text: en.name }),
+        en.type === 'file' ? h('small', { text: fmtSize(en.size) }) : null));
+      list.replaceChildren(crumbs, ...(rows.length ? rows : [empty('This folder is empty', 'Ask GENESIS to create a file and it will appear here.')]),
+        h('button', { class: 'btn', type: 'button', text: 'Refresh', onclick: () => showDir(fileState.path) }));
+    } catch (e) { list.replaceChildren(empty('Cannot open this folder', e.message)); }
+  };
+
+  viewer.append(empty('Pick a file', 'Choose a file on the left to read it here.'));
+  await showDir(fileState.path);
+  if (fileState.open) showFile(fileState.open);
 }
 
 // ---------- views ----------

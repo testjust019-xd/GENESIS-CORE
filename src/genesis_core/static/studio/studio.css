@@ -418,3 +418,33 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14.5px; }
 .setup-tip { margin: 0; padding: 10px 14px; border-radius: var(--r-s); background: var(--tide-2); color: var(--dusk); }
 body.setup-open .shell { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+
+/* ---------- files + diffs ---------- */
+#view-files .page { width: min(1100px, 100% - 32px); margin-inline: auto; }
+.files { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 16px; align-items: start; }
+@media (max-width: 760px) { .files { grid-template-columns: 1fr; } }
+.files-list { display: grid; gap: 4px; padding: 8px; background: var(--tide); border: 1px solid var(--seam); border-radius: var(--r-m); max-height: 70vh; overflow-y: auto; }
+.crumbs { padding: 4px 6px 8px; color: var(--dusk); font-size: 14px; overflow-wrap: anywhere; }
+.crumbs button { background: none; border: 0; padding: 4px; min-height: 32px; color: var(--genesis); }
+.fl-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; text-align: start; }
+.fl-item:hover, .fl-item.sel { background: var(--tide-2); }
+.fl-item .nm { flex: 1; overflow-wrap: anywhere; }
+.fl-item small { color: var(--dusk); }
+.fl-item .ic { color: var(--dusk); width: 14px; }
+.files-view { min-width: 0; background: var(--tide); border: 1px solid var(--seam); border-radius: var(--r-m); overflow: hidden; }
+.files-view .empty { margin: 24px; }
+.fv-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--seam); }
+.fv-head small { color: var(--dusk); }
+.fv-head .acts { display: flex; gap: 8px; }
+.code { display: flex; max-height: 70vh; overflow: auto; font: 13px/1.55 var(--mono); }
+.code pre { margin: 0; padding: 12px 0; }
+.code .gutter { position: sticky; left: 0; padding-inline: 12px; text-align: end; color: var(--dusk); background: var(--tide); user-select: none; border-inline-end: 1px solid var(--seam); }
+.code .src { padding-inline: 14px; tab-size: 4; flex: 1; outline-offset: -2px; }
+.diff-wrap { display: grid; gap: 6px; }
+.diff-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.diff { margin: 0; max-height: 260px; overflow: auto; border: 1px solid var(--seam); border-radius: var(--r-s); font: 12.5px/1.5 var(--mono); background: var(--ink); }
+.diff .dl { display: block; padding-inline: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff .add { color: var(--mint); background: color-mix(in srgb, var(--mint) 12%, transparent); }
+.diff .del { color: var(--coral); background: color-mix(in srgb, var(--coral) 12%, transparent); }
+.diff .hunk { color: var(--genesis); }
+.diff .ctx { color: var(--dusk); }
