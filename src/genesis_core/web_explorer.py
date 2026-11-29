@@ -27,6 +27,7 @@ class TopicInput(BaseModel):
     title: str = Field(max_length=120)
     query: str = Field(max_length=300)
     kind: str = "custom"
+    sources: list[str] = Field(default_factory=lambda: ["web"], max_length=3)
 
 
 class TopicToggle(BaseModel):
@@ -104,7 +105,7 @@ def build_router(engine: explorer.ExplorerEngine, apply_profile: Callable[[dict[
 
     @router.post("/topics")
     def add_topic(payload: TopicInput) -> dict:
-        return {"topic": guarded(engine.add_topic, payload.title, payload.query, payload.kind)}
+        return {"topic": guarded(engine.add_topic, payload.title, payload.query, payload.kind, payload.sources)}
 
     @router.patch("/topics/{topic_id}")
     def toggle_topic(topic_id: str, payload: TopicToggle) -> dict:
