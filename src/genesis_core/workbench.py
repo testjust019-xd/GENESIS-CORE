@@ -53,6 +53,627 @@ def _safe_entries(workspace: Path, relative: Path) -> list[Path]:
         return []
 
 
+# ---------------------------------------------------------------------------
+# Workbench v2: chat + workspace on the shared Canvas, so it can be tested without a terminal.
+# ---------------------------------------------------------------------------
+import difflib
+import json
+import threading
+import time
+
+from genesis_core.app import Canvas, G, wrap
+
+COMMANDS = (
+    ("/help", "Show keys and commands"),
+    ("/new", "Start a new conversation"),
+    ("/sessions", "Switch to an earlier conversation"),
+    ("/files", "Focus the workspace files"),
+    ("/quit", "Leave the workbench"),
+)
+MAX_PREVIEW_BYTES = 256 * 1024
+
+
+class Cancelled(Exception):
+    """Raised inside a streaming callback when the user presses Esc."""
+
+
+def styled_lines(messages: list[dict[str, Any]], width: int, live: str | None = None) -> list[tuple[str, str]]:
+    """Messages as (text, style) lines: light markdown, fenced code, notes and warnings."""
+    width = max(16, width)
+    out: list[tuple[str, str]] = []
+    items = [m for m in messages if str(m.get("role", "")).lower() != "system"]
+    if live is not None:
+        items = items + [{"role": "assistant", "content": live}]
+    for message in items:
+        user = str(message.get("role", "")).lower() == "user"
+        out.append((f"{G['dot']} you" if user else f"{G['dot']} genesis", "accent" if user else "title"))
+        in_code = False
+        for raw in str(message.get("content", "")).replace("\r", "").split("\n"):
+            stripped = raw.strip()
+            if stripped.startswith("```"):
+                in_code = not in_code
+                label = stripped[3:].strip()
+                out.append(("  " + ("┌ " + label if in_code and label else "┌" if in_code else "└"), "dim"))
+                continue
+            if in_code:
+                for part in textwrap.wrap(raw, width - 6, replace_whitespace=False, drop_whitespace=False,
+                                          break_long_words=True) or [""]:
+                    out.append(("  │ " + part, "code"))
+                continue
+            style = "plain"
+            text = raw
+            if stripped.startswith("#"):
+                text, style = stripped.lstrip("#").strip(), "title"
+            elif stripped.startswith(("Warning:", "Note:", "⚠")):
+                style = "warn"
+            elif stripped.startswith(("- ", "* ")):
+                text = "• " + stripped[2:]
+            for part in textwrap.wrap(text, width - 2, break_long_words=True, break_on_hyphens=False) or [""]:
+                out.append(("  " + part, style))
+        out.append(("", "plain"))
+    return out
+
+
+def write_diff_lines(arguments: dict[str, Any], root: Path) -> list[tuple[str, str]] | None:
+    """Diff lines for a file-writing tool call, confined to the workspace."""
+    path_arg = arguments.get("path")
+    new = arguments.get("content", arguments.get("text"))
+    if not isinstance(path_arg, str) or not isinstance(new, str):
+        return None
+    target = (root / path_arg).resolve()
+    if target != root and root not in target.parents:
+        return None
+    try:
+        old = target.read_text(encoding="utf-8") if target.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines: list[tuple[str, str]] = [(f"{path_arg}  ({'new file' if not target.is_file() else 'modified'})", "title")]
+    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2):
+        if line.startswith(("---", "+++")):
+            continue
+        lines.append((line, "ok" if line.startswith("+") else "err" if line.startswith("-")
+                      else "accent" if line.startswith("@@") else "dim"))
+    if len(lines) == 1:
+        lines.append(("No changes.", "dim"))
+    return lines
+
+
+class Workbench:
+    """Full-screen chat with a workspace browser, approvals with diffs, and a Stop key."""
+
+    def __init__(self, canvas: Canvas, agent: Any, store: Any, session_id: str, workspace: str | Path,
+                 model_label: str, on_model_ready: Callable[[], None] | None = None,
+                 autonomy: str = "careful", clock: Callable[[], float] = time.monotonic) -> None:
+        self.c = canvas
+        self.agent, self.store, self.session_id = agent, store, session_id
+        self.root = Path(workspace).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.model_label, self.on_model_ready, self.autonomy, self.clock = model_label, on_model_ready, autonomy, clock
+        self.lock = threading.Lock()
+        self.messages = store.list_messages(session_id)
+        self.draft, self.cursor = "", 0
+        self.history: list[str] = []
+        self.history_index: int | None = None
+        self.focus = "input"
+        self.relative = Path(".")
+        self.entries = _safe_entries(self.root, self.relative)
+        self.selected = 0
+        self.scroll = 0  # lines up from the bottom
+        self.live: str | None = None
+        self.events: list[dict[str, Any]] = []
+        self.busy = False
+        self.cancel = threading.Event()
+        self.mood, self.mood_until = "idle", 0.0
+        self.toast_text, self.toast_until = "", 0.0
+        self.error = ""
+        self.tick = 0
+        self.modal: dict[str, Any] | None = None
+        self.always: set[str] = set()
+        self.slash_index = 0
+        self.quit = False
+        self._approval_event = threading.Event()
+        self._approval_result = False
+
+    # ------------------------------------------------------------- state helpers
+    def toast(self, text: str, seconds: float = 3.0) -> None:
+        self.toast_text, self.toast_until = text, self.clock() + seconds
+
+    def set_mood(self, mood: str, seconds: float = 0.0) -> None:
+        self.mood = mood
+        self.mood_until = self.clock() + seconds if seconds else 0.0
+
+    def current_mood(self) -> str:
+        if self.mood_until and self.clock() > self.mood_until:
+            self.mood, self.mood_until = "idle", 0.0
+        return self.mood
+
+    # ------------------------------------------------------------- drawing
+    def draw(self) -> None:
+        c = self.c
+        height, width = c.size()
+        c.clear()
+        if height < 12 or width < 40:
+            c.put(0, 0, "Please enlarge the terminal (40x12 minimum).", "warn")
+            c.refresh()
+            return
+        self.tick += 1
+        mood = self.current_mood()
+        glyph, label, style = self._mood_view(mood)
+        title = (self.store.get_session(self.session_id) or {}).get("title", "New conversation")
+        c.put(0, 1, "GENESIS", "accent")
+        c.put(0, 10, G["skip"] + " " + title[: max(8, width - 40)], "dim")
+        chip = f"{glyph} {label}   {self.model_label}"
+        c.put(0, max(0, width - len(chip) - 2), chip, style)
+        c.put(1, 0, "─" * (width - 1), "dim")
+
+        sidebar = 0 if width < 80 else min(30, width // 4)
+        narrow_files = width < 80 and self.focus == "files"
+        if sidebar or narrow_files:
+            self._draw_files(width if narrow_files else sidebar, height)
+        if not narrow_files:
+            self._draw_chat(sidebar + (1 if sidebar else 0), width, height)
+        self._draw_input(width, height)
+        if self.modal:
+            self._draw_modal(width, height)
+        c.refresh()
+
+    def _mood_view(self, mood: str) -> tuple[str, str, str]:
+        spin = G["spin"][self.tick % len(G["spin"])]
+        if self.modal and self.modal.get("kind") == "approval":
+            return "!", "needs your approval", "warn"
+        if self.busy:
+            running = next((e for e in reversed(self.events) if e["status"] == "running"), None)
+            if running:
+                return spin, f"running {running['tool']}", "accent"
+            return spin, "thinking", "accent"
+        return {"happy": (G["check"], "done", "ok"), "error": (G["cross"], "error", "err"),
+                "stopped": (G["skip"], "stopped", "warn")}.get(mood, (G["dot"], "ready", "ok"))
+
+    def _draw_files(self, panel: int, height: int) -> None:
+        c = self.c
+        active = self.focus == "files"
+        c.put(2, 1, "Workspace", "accent" if active else "title")
+        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
+        c.put(3, 1, rel[: panel - 2], "dim")
+        rows = height - 8
+        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
+        if not self.entries:
+            c.put(5, 1, "(empty)", "dim")
+        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
+            item = self.entries[index]
+            label = ("▸ " if item.is_dir() else "  ") + item.name
+            c.put(4 + row, 1, label[: panel - 2].ljust(panel - 2) if index == self.selected and active else label[: panel - 2],
+                  "sel" if index == self.selected and active else "plain")
+        for y in range(2, height - 4):
+            c.put(y, panel, "│", "dim")
+
+    def _draw_chat(self, left: int, width: int, height: int) -> None:
+        c = self.c
+        area_w = width - left - 2
+        area_h = height - 7
+        with self.lock:
+            lines = styled_lines(self.messages, area_w, self.live)
+            if self.events:
+                lines.append(("", "plain"))
+                for event in self.events[-6:]:
+                    mark, st = {"running": (G["spin"][self.tick % len(G["spin"])], "accent"), "ok": (G["check"], "ok"),
+                                "failed": (G["cross"], "err")}.get(event["status"], (G["skip"], "dim"))
+                    took = f"  {event['took']:.1f}s" if event.get("took") else ""
+                    lines.append((f"  {mark} {event['tool']}{took}", st))
+            if self.error:
+                lines.extend([("", "plain"), ("  " + self.error, "err")])
+            if self.busy and self.live is None and not self.events:
+                lines.append(("  " + G["spin"][self.tick % len(G["spin"])] + " thinking…", "accent"))
+        if not self.messages and not self.busy and self.live is None:
+            self._draw_empty(left, width, height)
+            return
+        max_scroll = max(0, len(lines) - area_h)
+        self.scroll = min(max_scroll, max(0, self.scroll))
+        end = len(lines) - self.scroll
+        for offset, (text, style) in enumerate(lines[max(0, end - area_h):end]):
+            c.put(2 + offset, left, text[:area_w], style)
+        if self.scroll:
+            c.put(2, width - 12, "↓ PgDn", "dim")
+
+    def _draw_empty(self, left: int, width: int, height: int) -> None:
+        from genesis_core.app import draw_orb
+
+        centre = left + (width - left) // 2
+        top = max(3, (height - 14) // 2)
+        draw_orb(self.c, top, centre, self.tick // 2, "idle" if not self.busy else "work")
+        lines = ["What are we working on?", "", "Ask a question, or describe a task.",
+                 "Type / for commands. Tab opens your files."]
+        for index, text in enumerate(lines):
+            self.c.put(top + 6 + index, max(left, centre - len(text) // 2), text, "title" if index == 0 else "dim")
+
+    def _draw_input(self, width: int, height: int) -> None:
+        c = self.c
+        c.put(height - 4, 0, "─" * (width - 1), "dim")
+        if self.toast_text and self.clock() < self.toast_until:
+            c.put(height - 5, max(0, width - len(self.toast_text) - 3), " " + self.toast_text + " ", "warn")
+        lines = (self.draft + " ").split("\n")
+        show = lines[-2:]
+        row = height - 3
+        focus = self.focus == "input" and not self.modal
+        before = self.draft[: self.cursor]
+        cursor_line = before.count("\n")
+        cursor_col = len(before) - (before.rfind("\n") + 1)
+        offset = max(0, len(lines) - 2)
+        for index, text in enumerate(show):
+            prefix = f"{G['arrow']} " if index + offset == 0 else "  "
+            c.put(row + index, 1, prefix + text.rstrip("\n")[: width - 4], "plain")
+            if focus and index + offset == cursor_line and (self.tick // 5) % 2 == 0:
+                c.put(row + index, 3 + min(cursor_col, width - 6),
+                      (text + " ")[cursor_col] if cursor_col < len(text) + 1 else " ", "sel")
+        if self.draft.startswith("/") and "\n" not in self.draft and focus:
+            matches = self._slash_matches()
+            for index, (name, desc) in enumerate(matches):
+                text = f" {name:<10} {desc}"
+                c.put(height - 5 - len(matches) + index, 1, text[: width - 3].ljust(min(width - 3, 50)),
+                      "sel" if index == self.slash_index % max(1, len(matches)) else "plain")
+        status = f"{G['dot']} {self.autonomy}   {self.root}"
+        hint = "Esc stop · Tab files · / commands · F1 help · F10 exit" if self.busy else \
+            "Enter send · \\ new line · Tab files · / commands · F1 help · F10 exit"
+        c.put(height - 1, 1, status[: max(0, width - 4)], "dim")
+        if len(status) + len(hint) + 6 < width:
+            c.put(height - 1, width - len(hint) - 2, hint, "dim")
+
+    def _slash_matches(self) -> list[tuple[str, str]]:
+        word = self.draft.split(" ")[0].lower()
+        return [item for item in COMMANDS if item[0].startswith(word)]
+
+    # ------------------------------------------------------------- modals
+    def _draw_modal(self, width: int, height: int) -> None:
+        c = self.c
+        modal = self.modal or {}
+        box_w = min(width - 4, 92)
+        box_h = min(height - 4, 26)
+        left, top = (width - box_w) // 2, (height - box_h) // 2
+        for y in range(box_h):
+            c.put(top + y, left, " " * box_w, "plain")
+        c.put(top, left, "┌" + "─" * (box_w - 2) + "┐", "accent")
+        c.put(top + box_h - 1, left, "└" + "─" * (box_w - 2) + "┘", "accent")
+        for y in range(1, box_h - 1):
+            c.put(top + y, left, "│", "accent")
+            c.put(top + y, left + box_w - 1, "│", "accent")
+        lines: list[tuple[str, str]] = modal.get("lines", [])
+        body_h = box_h - 5
+        scroll = max(0, min(modal.get("scroll", 0), max(0, len(lines) - body_h)))
+        modal["scroll"] = scroll
+        c.put(top + 1, left + 2, modal.get("title", "")[: box_w - 4], "title")
+        for offset, (text, style) in enumerate(lines[scroll:scroll + body_h]):
+            c.put(top + 3 + offset, left + 2, text[: box_w - 4], style)
+        c.put(top + box_h - 2, left + 2, modal.get("hint", "")[: box_w - 4], "dim")
+        if len(lines) > body_h:
+            c.put(top + 1, left + box_w - 12, f"{scroll + 1}-{min(len(lines), scroll + body_h)}/{len(lines)}", "dim")
+
+    def open_help(self) -> None:
+        keys = [("Enter", "send"), ("\\ then Enter", "new line in the message"), ("Esc", "stop GENESIS / clear the draft"),
+                ("Tab", "switch between chat and files"), ("PgUp / PgDn", "scroll the chat"),
+                ("↑ ↓", "message history (input) or file list"), ("F5", "refresh files"), ("F10", "leave")]
+        lines = [(f"{key:<16}{what}", "plain") for key, what in keys] + [("", "plain")]
+        lines += [(f"{name:<12}{desc}", "plain") for name, desc in COMMANDS]
+        self.modal = {"kind": "help", "title": "Keys and commands", "lines": lines, "hint": "Esc close"}
+
+    def open_viewer(self, path: Path) -> None:
+        try:
+            if path.stat().st_size > MAX_PREVIEW_BYTES:
+                self.toast(f"{path.name} is larger than 256 KB")
+                return
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            self.toast(f"{path.name} is not a text file")
+            return
+        rows = text.splitlines() or [""]
+        digits = len(str(len(rows)))
+        lines = [(f"{i:>{digits}} │ {row}", "plain") for i, row in enumerate(rows, 1)]
+        self.modal = {"kind": "viewer", "title": str(path.relative_to(self.root)), "lines": lines,
+                      "hint": "↑↓ PgUp PgDn scroll · Esc close"}
+
+    def open_sessions(self) -> None:
+        sessions = self.store.list_sessions(limit=20)
+        if not sessions:
+            self.toast("No earlier conversations")
+            return
+        self.modal = {"kind": "sessions", "title": "Conversations", "items": sessions, "selected": 0,
+                      "lines": [(f"{s['title']}", "plain") for s in sessions], "hint": "↑↓ choose · Enter open · Esc close"}
+
+    # ------------------------------------------------------------- agent callbacks (worker thread)
+    def _token(self, chunk: str) -> None:
+        if self.cancel.is_set():
+            raise Cancelled()
+        with self.lock:
+            self.live = (self.live or "") + chunk
+        self.scroll = 0
+
+    def _activity(self, event: dict[str, Any]) -> None:
+        kind = event.get("type")
+        with self.lock:
+            if kind == "tool_start":
+                self.events.append({"tool": event.get("tool", "tool"), "status": "running", "t0": self.clock()})
+            elif kind == "tool":
+                self._finish_event(event.get("tool"), "ok" if event.get("status") == "completed" else "failed")
+            elif kind in {"tool_error", "tool_denied"}:
+                self._finish_event(event.get("tool"), "failed")
+
+    def _finish_event(self, tool: str | None, status: str) -> None:
+        for event in reversed(self.events):
+            if event["status"] == "running" and (tool is None or event["tool"] == tool):
+                event["status"] = status
+                event["took"] = self.clock() - event["t0"]
+                return
+
+    def _approval(self, request: dict[str, Any]) -> bool:
+        tool = str(request.get("tool", "tool"))
+        if tool in self.always:
+            return True
+        arguments = request.get("arguments") or {}
+        lines = write_diff_lines(arguments, self.root)
+        if lines is None:
+            try:
+                rendered = json.dumps(arguments, indent=2, ensure_ascii=False)
+            except (TypeError, ValueError):
+                rendered = str(arguments)
+            lines = [(row, "plain") for row in rendered.splitlines()]
+        reason = str(request.get("reason") or "")
+        header = [(f"Reason: {reason}", "dim"), ("", "plain")] if reason else []
+        self._approval_event.clear()
+        self._approval_result = False
+        self.modal = {"kind": "approval", "title": f"GENESIS wants to run {tool}", "lines": header + lines,
+                      "scroll": 0, "tool": tool,
+                      "hint": "y approve · n reject · a always allow this tool this session · ↑↓ scroll"}
+        while not self._approval_event.wait(0.1):
+            if self.cancel.is_set():
+                self.modal = None
+                return False
+        return self._approval_result
+
+    def _chat(self, content: str) -> None:
+        try:
+            if self.on_model_ready:
+                self.on_model_ready()
+            self.agent.chat(self.session_id, content, on_token=self._token, on_activity=self._activity,
+                            on_approval=self._approval)
+            self.set_mood("happy", 3.0)
+        except Cancelled:
+            self.set_mood("stopped", 3.0)
+            self.toast("Stopped")
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {str(exc)[:200]}" if str(exc) else type(exc).__name__
+            self.set_mood("error", 6.0)
+        finally:
+            with self.lock:
+                self.messages = self.store.list_messages(self.session_id)
+                self.live = None
+                self.busy = False
+                if self.modal and self.modal.get("kind") == "approval":
+                    self.modal = None
+            self.scroll = 0
+
+    # ------------------------------------------------------------- input
+    def send(self) -> None:
+        text = self.draft.strip()
+        if not text:
+            return
+        if text.startswith("/") and "\n" not in text:
+            self.draft, self.cursor = "", 0
+            self.run_command(text)
+            return
+        if self.busy:
+            self.toast("GENESIS is working. Press Esc to stop it.")
+            return
+        self.history.append(text)
+        self.history_index = None
+        self.draft, self.cursor = "", 0
+        with self.lock:
+            self.messages = self.messages + [{"role": "user", "content": text}]
+            self.events, self.error, self.live, self.busy = [], "", None, True
+        self.cancel.clear()
+        self.set_mood("idle")
+        self.scroll = 0
+        threading.Thread(target=self._chat, args=(text,), daemon=True).start()
+
+    def run_command(self, text: str) -> None:
+        name = text.split()[0].lower()
+        if name == "/help":
+            self.open_help()
+        elif name == "/new":
+            if self.busy:
+                self.toast("Wait for GENESIS to finish first")
+                return
+            self.session_id = self.store.create_session()["id"]
+            self.messages, self.events, self.error, self.scroll = [], [], "", 0
+            self.toast("New conversation")
+        elif name == "/sessions":
+            self.open_sessions()
+        elif name == "/files":
+            self.focus = "files"
+        elif name in {"/quit", "/exit"}:
+            self.quit = True
+        else:
+            self.toast(f"Unknown command {name}. Type /help.")
+
+    def insert(self, text: str) -> None:
+        self.draft = self.draft[: self.cursor] + text + self.draft[self.cursor:]
+        self.cursor += len(text)
+
+    def handle(self, key: str | None) -> None:
+        if key is None or key == "resize":
+            return
+        if self.modal:
+            self._handle_modal(key)
+            return
+        if key in {"f10", "ctrl-q"}:
+            self.quit = True
+        elif key == "ctrl-c":
+            if self.busy:
+                self.cancel.set()
+            else:
+                self.quit = True
+        elif key == "f1":
+            self.open_help()
+        elif key == "esc":
+            if self.busy:
+                self.cancel.set()
+            elif self.focus == "files":
+                self.focus = "input"
+            else:
+                self.draft, self.cursor = "", 0
+        elif key == "tab":
+            if self.draft.startswith("/") and self._slash_matches():
+                matches = self._slash_matches()
+                self.draft = matches[self.slash_index % len(matches)][0] + " "
+                self.cursor = len(self.draft)
+            else:
+                self.focus = "files" if self.focus == "input" else "input"
+        elif key == "pgup":
+            self.scroll += max(3, self.c.size()[0] - 10)
+        elif key == "pgdn":
+            self.scroll = max(0, self.scroll - max(3, self.c.size()[0] - 10))
+        elif key == "f5":
+            self.entries = _safe_entries(self.root, self.relative)
+            self.selected = 0
+            self.toast("Files refreshed")
+        elif self.focus == "files":
+            self._handle_files(key)
+        else:
+            self._handle_input(key)
+
+    def _handle_files(self, key: str) -> None:
+        if key in {"up", "k"}:
+            self.selected = max(0, self.selected - 1)
+        elif key in {"down", "j"}:
+            self.selected = min(max(0, len(self.entries) - 1), self.selected + 1)
+        elif key == "backspace" and self.relative != Path("."):
+            self.relative = self.relative.parent
+            self.entries, self.selected = _safe_entries(self.root, self.relative), 0
+        elif key == "enter" and self.entries:
+            item = self.entries[self.selected]
+            if item.is_dir():
+                self.relative = item.relative_to(self.root)
+                self.entries, self.selected = _safe_entries(self.root, self.relative), 0
+            else:
+                self.open_viewer(item)
+
+    def _handle_input(self, key: str) -> None:
+        slash = self.draft.startswith("/") and "\n" not in self.draft
+        if key == "enter":
+            if self.draft[: self.cursor].endswith("\\"):
+                self.draft = self.draft[: self.cursor - 1] + "\n" + self.draft[self.cursor:]
+            elif slash and self._slash_matches() and self.draft.strip() != self._slash_matches()[self.slash_index % len(self._slash_matches())][0] \
+                    and " " not in self.draft.strip():
+                self.draft = self._slash_matches()[self.slash_index % len(self._slash_matches())][0]
+                self.cursor = len(self.draft)
+                self.send()
+                return
+            else:
+                self.send()
+                return
+            self.cursor += 0
+        elif key == "backspace":
+            if self.cursor:
+                self.draft = self.draft[: self.cursor - 1] + self.draft[self.cursor:]
+                self.cursor -= 1
+        elif key == "delete":
+            self.draft = self.draft[: self.cursor] + self.draft[self.cursor + 1:]
+        elif key == "left":
+            self.cursor = max(0, self.cursor - 1)
+        elif key == "right":
+            self.cursor = min(len(self.draft), self.cursor + 1)
+        elif key in {"home", "ctrl-a"}:
+            self.cursor = 0
+        elif key in {"end", "ctrl-e"}:
+            self.cursor = len(self.draft)
+        elif key == "ctrl-u":
+            self.draft, self.cursor = "", 0
+        elif key == "ctrl-k":
+            self.draft, self.cursor = "/", 1
+        elif key == "up":
+            if slash:
+                self.slash_index -= 1
+            elif self.history:
+                self.history_index = len(self.history) - 1 if self.history_index is None else max(0, self.history_index - 1)
+                self.draft = self.history[self.history_index]
+                self.cursor = len(self.draft)
+        elif key == "down":
+            if slash:
+                self.slash_index += 1
+            elif self.history_index is not None:
+                self.history_index += 1
+                if self.history_index >= len(self.history):
+                    self.history_index, self.draft = None, ""
+                else:
+                    self.draft = self.history[self.history_index]
+                self.cursor = len(self.draft)
+        elif len(key) == 1 and key.isprintable() and len(self.draft) < 4000:
+            self.insert(key)
+            self.slash_index = 0
+
+    def _handle_modal(self, key: str) -> None:
+        modal = self.modal or {}
+        kind = modal.get("kind")
+        page = max(3, self.c.size()[0] - 12)
+        if kind == "approval":
+            if key in {"y", "Y", "enter"}:
+                self._approval_result = True
+            elif key in {"a", "A"}:
+                self.always.add(modal.get("tool", ""))
+                self._approval_result = True
+            elif key in {"n", "N", "esc", "ctrl-c"}:
+                self._approval_result = False
+            elif key in {"up", "k"}:
+                modal["scroll"] = max(0, modal.get("scroll", 0) - 1)
+                return
+            elif key in {"down", "j"}:
+                modal["scroll"] = modal.get("scroll", 0) + 1
+                return
+            elif key == "pgup":
+                modal["scroll"] = max(0, modal.get("scroll", 0) - page)
+                return
+            elif key == "pgdn":
+                modal["scroll"] = modal.get("scroll", 0) + page
+                return
+            else:
+                return
+            self.modal = None
+            self._approval_event.set()
+            return
+        if key in {"esc", "q", "ctrl-c"}:
+            self.modal = None
+        elif kind == "sessions":
+            items = modal["items"]
+            if key in {"up", "k"}:
+                modal["selected"] = max(0, modal["selected"] - 1)
+            elif key in {"down", "j"}:
+                modal["selected"] = min(len(items) - 1, modal["selected"] + 1)
+            elif key == "enter" and not self.busy:
+                self.session_id = items[modal["selected"]]["id"]
+                self.messages = self.store.list_messages(self.session_id)
+                self.events, self.error, self.scroll, self.modal = [], "", 0, None
+            modal["lines"] = [(("› " if i == modal["selected"] else "  ") + s["title"], "sel" if i == modal["selected"] else "plain")
+                              for i, s in enumerate(items)]
+        elif key in {"up", "k"}:
+            modal["scroll"] = max(0, modal.get("scroll", 0) - 1)
+        elif key in {"down", "j"}:
+            modal["scroll"] = modal.get("scroll", 0) + 1
+        elif key == "pgup":
+            modal["scroll"] = max(0, modal.get("scroll", 0) - page)
+        elif key == "pgdn":
+            modal["scroll"] = modal.get("scroll", 0) + page
+        elif key == "home":
+            modal["scroll"] = 0
+
+    # ------------------------------------------------------------- main loop
+    def run(self) -> None:
+        try:
+            while not self.quit:
+                self.draw()
+                self.handle(self.c.key(80))
+        finally:
+            self.cancel.set()
+            self._approval_event.set()
+
+
 def run_workbench(
     agent: Any,
     store: Any,
@@ -61,253 +682,19 @@ def run_workbench(
     model_label: str,
     on_model_ready: Callable[[], None] | None = None,
 ) -> bool:
-    """Run the full-screen chat + workspace browser. Return False if unavailable."""
-    import sys
+    """Open the full-screen workbench. Returns False when no real terminal is available."""
+    from genesis_core import app
+    from genesis_core.config import read_settings
 
-    if curses is None or not sys.stdin.isatty() or not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+    if not app.interactive():
         return False
-
-    root = Path(workspace).expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    state: dict[str, Any] = {
-        "messages": store.list_messages(session_id),
-        "events": [],
-        "draft": "",
-        "focus": "input",
-        "entries": _safe_entries(root, Path(".")),
-        "selected": 0,
-        "relative": Path("."),
-        "scroll": 0,
-        "busy": False,
-        "error": "",
-    }
-
-    def _main(screen: Any) -> None:
-        curses.curs_set(1)
-        screen.keypad(True)
-        try:
-            curses.use_default_colors()
-        except curses.error:
-            pass
-
-        def put(y: int, x: int, text: str, attr: int = 0, limit: int | None = None) -> None:
-            height, width = screen.getmaxyx()
-            if y < 0 or y >= height or x >= width:
-                return
-            available = max(0, width - x - 1)
-            if limit is not None:
-                available = min(available, limit)
-            if available <= 0:
-                return
-            try:
-                screen.addnstr(y, x, text.replace("\t", "    "), available, attr)
-            except curses.error:
-                pass
-
-        def draw() -> None:
-            screen.erase()
-            height, width = screen.getmaxyx()
-            if height < 12 or width < 56:
-                put(0, 0, "GENESIS WORKBENCH needs at least 56x12 terminal cells.")
-                put(2, 0, "Resize the terminal, or press q to return.")
-                screen.refresh()
-                return
-            sidebar = max(20, min(30, width // 4))
-            split = sidebar
-            cyan = getattr(curses, "A_BOLD", 0)
-            dim = getattr(curses, "A_DIM", 0)
-            reverse = getattr(curses, "A_REVERSE", 0)
-            put(0, 0, " GENESIS CORE ", cyan)
-            put(0, 16, "WORKBENCH", dim)
-            put(0, width - min(width - 1, len(model_label) + 8), f" {model_label} ", cyan)
-            put(1, 0, "─" * (width - 1), dim)
-            put(2, 1, "WORKSPACE", cyan)
-            rel = "." if str(state["relative"]) == "." else str(state["relative"])
-            put(3, 1, f"/{rel}"[:sidebar - 2], dim)
-            for row in range(4, height - 5):
-                index = row - 4
-                entries = state["entries"]
-                if index >= len(entries):
-                    break
-                item = entries[index]
-                marker = "▸ " if item.is_dir() else "  "
-                label = marker + item.name
-                put(row, 1, label[:sidebar - 2], reverse if index == state["selected"] and state["focus"] == "files" else 0)
-            for row in range(2, height - 4):
-                put(row, split, "│", dim)
-            put(height - 4, 1, "FILES  ↑↓ select · Enter open · Backspace up", dim)
-            put(height - 3, 1, "TAB switch focus · F5 refresh · F1 help · F10 exit", dim)
-            put(height - 2, 1, "─" * (width - 1), dim)
-            put(height - 1, 0, "› " + state["draft"], reverse if state["focus"] == "input" else 0,
-                width - 2)
-
-            chat_x = split + 2
-            chat_width = width - chat_x - 2
-            chat_height = height - 7
-            rendered = visible_lines(state["messages"], chat_width)
-            if state["events"]:
-                rendered.extend("• " + item for item in state["events"][-5:])
-            if state["error"]:
-                rendered.extend(["", "ERROR: " + state["error"]])
-            if state["busy"]:
-                rendered.append("")
-                rendered.append("GENESIS is working…")
-            max_scroll = max(0, len(rendered) - chat_height)
-            state["scroll"] = min(max_scroll, max(0, state["scroll"]))
-            visible = rendered[state["scroll"]:state["scroll"] + chat_height]
-            for offset, line in enumerate(visible):
-                put(2 + offset, chat_x, line, 0, chat_width)
-            put(height - 4, chat_x, "CHAT  Type a task and press Enter", cyan)
-            if state["focus"] == "input":
-                try:
-                    screen.move(height - 1, min(width - 2, 2 + len(state["draft"])))
-                except curses.error:
-                    pass
-            screen.refresh()
-
-        def notice(text: str) -> None:
-            state["events"].append(text[:180])
-            state["events"] = state["events"][-12:]
-
-        def preview_file(path: Path) -> None:
-            try:
-                if path.stat().st_size > 128 * 1024:
-                    notice(f"{path.name}: preview limited to 128 KB")
-                    return
-                text = path.read_text(encoding="utf-8")
-                lines = text.splitlines()[:max(1, curses.LINES - 8)]
-                notice(f"Preview {path.relative_to(root)} ({len(text)} chars)")
-                state["events"].extend(f"{path.name}: {line}" for line in lines[:8])
-                state["events"] = state["events"][-12:]
-            except (OSError, UnicodeDecodeError, ValueError) as exc:
-                notice(f"Cannot preview file: {exc}")
-
-        def ask_approval(request: dict[str, Any]) -> bool:
-            tool = str(request.get("tool", "tool"))
-            args = request.get("arguments") or {}
-            lines = [f"GENESIS requests permission to run: {tool}", "",
-                     str(args)[:max(120, curses.COLS - 8)], "",
-                     "Approve this exact action?  [y] yes   [n] no"]
-            box_h = min(10, curses.LINES - 2)
-            box_w = min(max(48, min(curses.COLS - 4, 84)), curses.COLS - 2)
-            top = max(0, (curses.LINES - box_h) // 2)
-            left = max(0, (curses.COLS - box_w) // 2)
-            win = curses.newwin(box_h, box_w, top, left)
-            win.keypad(True)
-            win.box()
-            for i, line in enumerate(lines[:box_h - 2], 1):
-                try:
-                    win.addnstr(i, 2, line, box_w - 4)
-                except curses.error:
-                    pass
-            win.refresh()
-            while True:
-                key = win.getch()
-                if key in (ord("y"), ord("Y")):
-                    return True
-                if key in (ord("n"), ord("N"), 27, ord("q")):
-                    return False
-
-        def send_message(content: str) -> None:
-            state["messages"].append({"role": "user", "content": content})
-            state["busy"] = True
-            state["error"] = ""
-            state["scroll"] = 10**6
-            draw()
-
-            def token(chunk: str) -> None:
-                if not state["messages"] or state["messages"][-1].get("role") != "assistant":
-                    state["messages"].append({"role": "assistant", "content": ""})
-                state["messages"][-1]["content"] += chunk
-                state["scroll"] = 10**6
-                draw()
-
-            def activity(event: dict[str, Any]) -> None:
-                kind = event.get("type", "activity")
-                if kind == "tool_start":
-                    notice(f"Running {event.get('tool', 'tool')}…")
-                else:
-                    notice(str(event.get("summary") or event.get("message") or kind))
-                draw()
-
-            try:
-                if on_model_ready:
-                    on_model_ready()
-                agent.chat(session_id, content, on_token=token, on_activity=activity,
-                           on_approval=ask_approval)
-                state["messages"] = store.list_messages(session_id)
-            except Exception as exc:
-                state["error"] = str(exc)[:240]
-            finally:
-                state["busy"] = False
-                state["scroll"] = 10**6
-                draw()
-
-        notice("Ready · local-first · approvals enabled")
-        screen.timeout(-1)  # blocking reads, whatever a previous curses screen configured
-        draw()
-        while True:
-            try:
-                key = screen.get_wch()
-            except curses.error:
-                continue  # no input yet (can happen after a resize)
-            if key in (curses.KEY_F10, 17) or (key == ord("q") and state["focus"] != "input"):
-                break
-            if key == curses.KEY_F1:
-                notice("Enter sends · Tab switches pane · F10 exits · q exits when focus is not input")
-            elif key == curses.KEY_F5:
-                state["entries"] = _safe_entries(root, state["relative"])
-                state["selected"] = 0
-                notice("Workspace refreshed")
-            elif key == 9:
-                state["focus"] = "files" if state["focus"] == "input" else "input"
-            elif key in (curses.KEY_PPAGE, curses.KEY_NPAGE):
-                state["scroll"] = max(0, state["scroll"] + (-8 if key == curses.KEY_PPAGE else 8))
-            elif state["focus"] == "files":
-                if key == curses.KEY_UP:
-                    state["selected"] = max(0, state["selected"] - 1)
-                elif key == curses.KEY_DOWN:
-                    state["selected"] = min(max(0, len(state["entries"]) - 1), state["selected"] + 1)
-                elif key in (curses.KEY_BACKSPACE, 127, 8):
-                    if state["relative"] != Path("."):
-                        state["relative"] = state["relative"].parent
-                        state["entries"] = _safe_entries(root, state["relative"])
-                        state["selected"] = 0
-                elif key in (10, 13, curses.KEY_ENTER) and state["entries"]:
-                    item = state["entries"][state["selected"]]
-                    if item.is_dir():
-                        state["relative"] = item.relative_to(root)
-                        state["entries"] = _safe_entries(root, state["relative"])
-                        state["selected"] = 0
-                    else:
-                        preview_file(item)
-            else:
-                if key in (10, 13, curses.KEY_ENTER):
-                    message = state["draft"].strip()
-                    state["draft"] = ""
-                    if message.lower() in {"/quit", "/exit"}:
-                        break
-                    if message:
-                        send_message(message)
-                elif key in (curses.KEY_BACKSPACE, 127, 8):
-                    state["draft"] = state["draft"][:-1]
-                elif key == 27:
-                    state["draft"] = ""
-                elif key == curses.KEY_LEFT:
-                    pass
-                elif key == curses.KEY_UP:
-                    state["scroll"] = max(0, state["scroll"] - 3)
-                elif key == curses.KEY_DOWN:
-                    state["scroll"] += 3
-                elif ((isinstance(key, str) and key.isprintable()) or
-                      (isinstance(key, int) and 32 <= key <= 126)) and len(state["draft"]) < 2000:
-                    state["draft"] += key if isinstance(key, str) else chr(key)
-            draw()
-
+    autonomy = (read_settings().get("profile") or {}).get("autonomy", "careful")
     try:
-        curses.wrapper(_main)
+        app._with_curses(lambda canvas: Workbench(
+            canvas, agent, store, session_id, workspace, model_label, on_model_ready, autonomy).run())
         return True
     except KeyboardInterrupt:
-        return True  # Ctrl+C simply leaves the workbench
-    except (curses.error, OSError, AttributeError):
+        return True
+    except (OSError, AttributeError) as exc:
+        print(f"Workbench unavailable: {exc}")
         return False

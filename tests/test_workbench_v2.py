@@ -1,0 +1,167 @@
+import time
+
+import pytest
+
+from genesis_core.app import FakeCanvas
+from genesis_core.state import StateStore
+from genesis_core.workbench import Workbench, styled_lines, write_diff_lines
+
+
+class FakeAgent:
+    def __init__(self, store, reply="Done.\n```python\nprint(1)\n```", wait_for_cancel=False, tool=None):
+        self.store, self.reply, self.wait_for_cancel, self.tool = store, reply, wait_for_cancel, tool
+        self.approved = None
+
+    def chat(self, session_id, content, on_token=None, on_activity=None, on_approval=None):
+        self.store.add_message(session_id, "user", content)
+        if self.tool:
+            on_activity({"type": "tool_start", "tool": self.tool["tool"], "arguments": self.tool["arguments"]})
+            self.approved = on_approval(self.tool)
+            on_activity({"type": "tool", "tool": self.tool["tool"], "status": "completed"})
+        if self.wait_for_cancel:
+            for _ in range(200):
+                on_token("x")
+                time.sleep(0.01)
+        for ch in self.reply:
+            on_token(ch)
+        self.store.add_message(session_id, "assistant", self.reply)
+        return self.reply
+
+
+@pytest.fixture
+def env(tmp_path):
+    store = StateStore(tmp_path / "s.db")
+    session = store.create_session()
+    return store, session["id"], tmp_path / "ws"
+
+
+def make(env, keys, agent=None, **kw):
+    store, sid, ws = env
+    canvas = FakeCanvas(keys, width=100, height=30)
+    wb = Workbench(canvas, agent or FakeAgent(store), store, sid, ws, "test-model", **kw)
+    return wb, canvas
+
+
+def run(wb):
+    try:
+        wb.run()
+    except EOFError:
+        wb.quit = True
+
+
+def idle(n):
+    return [""] * n
+
+
+def test_styled_lines_renders_code_and_warnings():
+    lines = styled_lines([{"role": "assistant", "content": "# Title\nWarning: careful\n- item\n```py\nx = 1\n```"}], 60)
+    styles = dict((t.strip(), s) for t, s in lines)
+    assert styles["Title"] == "title"
+    assert styles["Warning: careful"] == "warn"
+    assert styles["• item"] == "plain"
+    assert any(s == "code" and "x = 1" in t for t, s in lines)
+
+
+def test_empty_state_and_quit(env):
+    wb, canvas = make(env, ["f10"])
+    run(wb)
+    assert canvas.seen("What are we working on?")
+    assert canvas.seen("test-model")
+
+
+def test_send_streams_and_shows_reply(env):
+    keys = list("hi") + ["enter"] + idle(60) + ["f10"]
+    wb, canvas = make(env, keys)
+    run(wb)
+    assert canvas.seen("you")
+    assert canvas.seen("print(1)")
+
+
+def test_backslash_enter_adds_newline_and_history(env):
+    wb, _ = make(env, list("a\\") + ["enter"] + list("b"))
+    run(wb)
+    assert wb.draft == "a\nb"
+    wb.draft, wb.cursor = "", 0
+    wb.history = ["one", "two"]
+    wb.handle("up")
+    assert wb.draft == "two"
+    wb.handle("up")
+    assert wb.draft == "one"
+    wb.handle("down")
+    wb.handle("down")
+    assert wb.draft == ""
+
+
+def test_slash_popup_and_new_session(env):
+    store, sid, _ = env
+    wb, canvas = make(env, ["/", "n", "e", "w", "enter"] + idle(2) + ["f10"])
+    run(wb)
+    assert wb.session_id != sid
+    assert canvas.seen("/new")
+
+
+def test_unknown_command_toasts(env):
+    wb, canvas = make(env, list("/zzz") + ["enter", "", "f10"])
+    run(wb)
+    assert canvas.seen("Unknown command")
+
+
+def test_approval_modal_with_diff_and_approve(env):
+    store, sid, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "a.txt").write_text("old\n", encoding="utf-8")
+    tool = {"id": "1", "tool": "workspace.write_file", "reason": "edit",
+            "arguments": {"path": "a.txt", "content": "new\n"}}
+    agent = FakeAgent(store, reply="ok", tool=tool)
+    keys = list("go") + ["enter"] + idle(12) + ["y"] + idle(30) + ["f10"]
+    wb, canvas = make(env, keys, agent)
+    run(wb)
+    assert canvas.seen("wants to run workspace.write_file")
+    assert canvas.seen("-old") and canvas.seen("+new")
+    assert agent.approved is True
+
+
+def test_approval_reject_and_always(env):
+    store, _, _ = env
+    tool = {"id": "1", "tool": "t", "arguments": {"q": 1}}
+    agent = FakeAgent(store, reply="ok", tool=tool)
+    wb, _ = make(env, list("go") + ["enter"] + idle(12) + ["n"] + idle(30) + ["f10"], agent)
+    run(wb)
+    assert agent.approved is False
+    agent2 = FakeAgent(store, reply="ok", tool=tool)
+    wb2, _ = make(env, list("go") + ["enter"] + idle(12) + ["a"] + idle(30) + ["f10"], agent2)
+    run(wb2)
+    assert agent2.approved is True and "t" in wb2.always
+
+
+def test_escape_stops_a_running_answer(env):
+    store, _, _ = env
+    agent = FakeAgent(store, wait_for_cancel=True)
+    wb, canvas = make(env, list("go") + ["enter"] + idle(5) + ["esc"] + idle(15) + ["f10"], agent)
+    run(wb)
+    assert canvas.seen("Stopped")
+    assert not wb.busy
+
+
+def test_file_browser_and_viewer(env):
+    _, _, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "notes.txt").write_text("hello\nworld\n", encoding="utf-8")
+    wb, canvas = make(env, ["tab", "enter", "", "esc", "f10"])
+    run(wb)
+    assert canvas.seen("notes.txt")
+    assert canvas.seen("1 │ hello")
+
+
+def test_write_diff_is_confined_to_workspace(tmp_path):
+    root = tmp_path.resolve()
+    assert write_diff_lines({"path": "../evil", "content": "x"}, root) is None
+    lines = write_diff_lines({"path": "n.txt", "content": "a\n"}, root)
+    assert lines and "new file" in lines[0][0]
+
+
+def test_small_terminal_message(env):
+    store, sid, ws = env
+    canvas = FakeCanvas(["f10"], width=30, height=8)
+    Workbench(canvas, FakeAgent(store), store, sid, ws, "m").run()
+    assert canvas.seen("enlarge")

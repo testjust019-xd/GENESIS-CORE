@@ -54,7 +54,7 @@ class CursesCanvas(Canvas):
         self.screen = screen
         curses.curs_set(0)
         screen.keypad(True)
-        self.styles = {"plain": 0, "title": curses.A_BOLD, "dim": curses.A_DIM, "sel": curses.A_REVERSE}
+        self.styles = {"plain": 0, "title": curses.A_BOLD, "dim": curses.A_DIM, "sel": curses.A_REVERSE, "code": 0}
         try:
             curses.start_color()
             curses.use_default_colors()
@@ -64,6 +64,7 @@ class CursesCanvas(Canvas):
                 curses.init_pair(index, colour, -1)
                 self.styles[name] = curses.color_pair(index)
             self.styles["accent"] |= curses.A_BOLD
+            self.styles["code"] = self.styles["ok"]
         except curses.error:
             for name in ("accent", "ok", "warn", "err"):
                 self.styles[name] = curses.A_BOLD
@@ -96,11 +97,18 @@ class CursesCanvas(Canvas):
         except curses.error:
             return None
         if isinstance(code, str):
-            return {"\n": "enter", "\r": "enter", "\x1b": "esc", "\x7f": "backspace", "\x08": "backspace",
-                    "\t": "tab", "\x03": "ctrl-c"}.get(code, code)
+            fixed = {"\n": "enter", "\r": "enter", "\x1b": "esc", "\x7f": "backspace", "\x08": "backspace",
+                     "\t": "tab", "\x03": "ctrl-c"}
+            if code in fixed:
+                return fixed[code]
+            if len(code) == 1 and ord(code) < 32:
+                return "ctrl-" + chr(ord(code) + 96)
+            return code
         names = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_LEFT: "left",
                  curses.KEY_RIGHT: "right", curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace",
-                 curses.KEY_RESIZE: "resize", curses.KEY_HOME: "home", curses.KEY_END: "end"}
+                 curses.KEY_RESIZE: "resize", curses.KEY_HOME: "home", curses.KEY_END: "end",
+                 curses.KEY_PPAGE: "pgup", curses.KEY_NPAGE: "pgdn", curses.KEY_DC: "delete",
+                 curses.KEY_F1: "f1", curses.KEY_F5: "f5", curses.KEY_F10: "f10"}
         return names.get(code)
 
 
