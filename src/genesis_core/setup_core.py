@@ -33,6 +33,9 @@ AUTONOMY = (
      "GENESIS edits files inside its own workspace by itself and still asks before using the network."),
     ("trusted", "Trusted",
      "GENESIS edits workspace files and searches the web by itself. Everything stays reviewable."),
+    ("explorer", "Explorer",
+     "Like Trusted, and while idle GENESIS also researches current trends and how people write "
+     "(slang, abbreviations). Findings wait in an inbox until you approve them."),
 )
 
 # Capabilities GENESIS may use without asking, per autonomy level.
@@ -40,6 +43,7 @@ AUTO_CAPABILITIES = {
     "careful": [],
     "balanced": ["workspace_write"],
     "trusted": ["workspace_write", "research_network"],
+    "explorer": ["workspace_write", "research_network"],
 }
 
 PLUGINS = (
