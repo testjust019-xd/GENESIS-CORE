@@ -23,6 +23,7 @@ from genesis_core.mission_engine import MissionEngine, MissionEngineError
 from genesis_core.multi_agent import MultiAgentEngine, MultiAgentError
 from genesis_core.memory import MemoryError, MemoryStore
 from genesis_core.conversation_memory import ConversationMemoryEngine, ConversationMemoryError
+from genesis_core.memory_evolution import MemoryEvolutionEngine, MemoryEvolutionError
 from genesis_core.knowledge import KnowledgeError, KnowledgeStore
 from genesis_core.research import ResearchEngine, ResearchError
 from genesis_core.research_intelligence import ResearchIntelligence, ResearchIntelligenceError
@@ -51,6 +52,7 @@ experience_store = ExperienceStore(store)
 evolution_engine = EvolutionEngine(store, experience_store)
 memory_store = MemoryStore(store)
 conversation_memory = ConversationMemoryEngine(store, memory_store)
+memory_evolution = MemoryEvolutionEngine(store, memory_store, conversation_memory)
 knowledge_store = KnowledgeStore(store)
 research_engine = ResearchEngine(store, knowledge_store)
 research_intelligence = ResearchIntelligence(store)
@@ -135,7 +137,13 @@ class EvolutionDecisionInput(BaseModel):
 
 
 class MemoryCandidateDecisionInput(BaseModel):
-    decision: str
+    decision: str = Field(pattern="^(accept|reject)$")
+
+
+class MemoryMergeInput(BaseModel):
+    memory_ids: list[str] = Field(min_length=2, max_length=20)
+    content: str = Field(min_length=1, max_length=4000)
+    note: str = Field(default="", max_length=1000)
 
 
 class KnowledgeDocumentInput(BaseModel):
@@ -586,6 +594,18 @@ def capture_mission_memory(mission_id: str) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/sessions/{session_id}/memory-summary")
+def summarize_session_memory(session_id: str) -> dict:
+    try:
+        return {"summary": memory_evolution.summarize_session(session_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Conversation not found") from exc
+    except MemoryEvolutionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ModelError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @app.post("/api/sessions/{session_id}/memory-extract")
 def extract_conversation_memories(session_id: str) -> dict:
     try:
@@ -606,14 +626,58 @@ def list_memory_candidates(session_id: str | None = None, status: str = "pending
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/memory-candidates/{candidate_id}/verify")
+def verify_memory_candidate(candidate_id: str) -> dict:
+    try:
+        return {"review": memory_evolution.verify_candidate(candidate_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Memory candidate not found") from exc
+    except MemoryEvolutionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ModelError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/memory-candidates/{candidate_id}/related")
+def related_memory_candidate(candidate_id: str) -> dict:
+    try:
+        return memory_evolution.related_memories(candidate_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Memory candidate not found") from exc
+    except MemoryEvolutionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/api/memory-candidates/{candidate_id}")
 def review_memory_candidate(candidate_id: str, payload: MemoryCandidateDecisionInput) -> dict:
     try:
-        return {"candidate": conversation_memory.decide(candidate_id, payload.decision)}
+        candidate = (
+            memory_evolution.accept_candidate(candidate_id)
+            if payload.decision == "accept"
+            else memory_evolution.reject_candidate(candidate_id)
+        )
+        return {"candidate": candidate}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Memory candidate not found") from exc
-    except ConversationMemoryError as exc:
+    except (ConversationMemoryError, MemoryEvolutionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/memories/merge")
+def merge_memories(payload: MemoryMergeInput) -> dict:
+    try:
+        return {"memory": memory_evolution.merge_memories(
+            payload.memory_ids, payload.content, payload.note
+        )}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Memory not found") from exc
+    except MemoryEvolutionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/memory-evolution/events")
+def list_memory_evolution_events(limit: int = 50) -> dict:
+    return {"events": memory_evolution.events(limit)}
 
 
 @app.get("/api/learning/courses")

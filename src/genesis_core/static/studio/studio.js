@@ -759,13 +759,65 @@ async function renderMemory() {
     await api('/api/memories', { method: 'POST', body: { memory_type: type.value, content: text.value.trim() } });
     toast('Saved', 'good'); text.value = ''; draw();
   }) });
+  const summaryRows = h('div', { class: 'rows' });
+  const candidateRows = h('div', { class: 'rows' });
+  const summarize = h('button', { class: 'btn', type: 'button', text: 'Summarize current conversation', disabled: !app.activeId, onclick: () => guard(summarize, async () => {
+    if (!app.activeId) throw new Error('Open a conversation first.');
+    const result = await api(`/api/sessions/${app.activeId}/memory-summary`, { method: 'POST' });
+    summaryRows.replaceChildren(h('div', { class: 'row' }, h('span', { class: 't', text: result.summary.summary }), h('span', { class: 'm', text: 'Local summary · not saved as long-term memory' })));
+  }) });
+  const extract = h('button', { class: 'btn primary', type: 'button', text: 'Find memory candidates', disabled: !app.activeId, onclick: () => guard(extract, async () => {
+    if (!app.activeId) throw new Error('Open a conversation first.');
+    const result = await api(`/api/sessions/${app.activeId}/memory-extract`, { method: 'POST' });
+    toast(`${result.candidates.length} candidate(s) proposed`, 'good');
+    await drawCandidates();
+  }) });
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Filter by type' });
   for (const [val, label] of [['', 'All'], ['semantic', 'Facts'], ['episodic', 'Events'], ['procedural', 'How-to']]) {
-    seg.append(h('button', { type: 'button', 'aria-pressed': String(val === filter), text: label, onclick: e => { filter = val; $$("button", seg).forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); draw(); } }));
+    seg.append(h('button', { type: 'button', 'aria-pressed': String(val === filter), text: label, onclick: e => { filter = val; $("button", seg).forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); draw(); } }));
   }
   const rows = h('div', { class: 'rows' });
-  page.append(h('div', { class: 'form' }, h('label', {}, 'Type', type), text, h('div', {}, save)), h('div', { class: 'bar' }, seg), rows);
+  page.append(
+    h('div', { class: 'form' }, h('label', {}, 'Type', type), text, h('div', {}, save)),
+    h('section', { class: 'panel' }, h('h3', { text: 'Conversation memory' }), h('p', { class: 'lead', text: 'Summaries stay separate. Candidate memories require exact user evidence and Observer verification before they can be saved.' }), h('div', { class: 'acts' }, summarize, extract), summaryRows, candidateRows),
+    h('div', { class: 'bar' }, seg), rows
+  );
   view.replaceChildren(page);
+  async function drawCandidates() {
+    candidateRows.replaceChildren();
+    if (!app.activeId) return;
+    let candidates = [];
+    try { candidates = (await api('/api/memory-candidates?session_id=' + encodeURIComponent(app.activeId))).candidates; }
+    catch (e) { toast(e.message, 'bad'); return; }
+    if (!candidates.length) { candidateRows.append(empty('No pending candidates', 'GENESIS has no unreviewed memory suggestions for this conversation.')); return; }
+    for (const candidate of candidates) {
+      const detail = h('span', { class: 'm', text: 'Evidence: ' + candidate.evidence });
+      const actions = h('div', { class: 'acts' });
+      const verify = h('button', { class: 'btn', type: 'button', text: 'Verify with Observer', onclick: () => guard(verify, async () => {
+        const review = (await api(`/api/memory-candidates/${candidate.id}/verify`, { method: 'POST' })).review;
+        detail.textContent = `Observer: ${review.status} — ${review.reason}`;
+        actions.replaceChildren();
+        if (review.status === 'verified') {
+          const related = (await api(`/api/memory-candidates/${candidate.id}/related`)).related;
+          if (related.length) {
+            detail.textContent += ' · Related memories need review: ' + related.map(item => item.relation).join(', ');
+          } else {
+            const accept = h('button', { class: 'btn primary', type: 'button', text: 'Accept memory', onclick: () => guard(accept, async () => {
+              await api(`/api/memory-candidates/${candidate.id}`, { method: 'POST', body: { decision: 'accept' } });
+              toast('Memory accepted', 'good'); drawCandidates(); draw();
+            }) });
+            actions.append(accept);
+          }
+        }
+      }) });
+      const reject = h('button', { class: 'btn danger', type: 'button', text: 'Reject', onclick: () => guard(reject, async () => {
+        await api(`/api/memory-candidates/${candidate.id}`, { method: 'POST', body: { decision: 'reject' } });
+        drawCandidates();
+      }) });
+      actions.append(verify, reject);
+      candidateRows.append(h('div', { class: 'row' }, h('span', { class: 'lamp pending' }), h('span', { class: 't', text: candidate.content }), actions, h('span', { class: 'm' }, h('span', { class: 'pill', text: candidate.memory_type }), detail)));
+    }
+  }
   async function draw() {
     rows.replaceChildren();
     let list = [];
@@ -777,6 +829,7 @@ async function renderMemory() {
       h('span', { class: 'm' }, h('span', { class: 'pill', text: m.memory_type }), `${Math.round(m.confidence * 100)}% sure · ${ago(m.updated_at)}`)));
   }
   draw();
+  drawCandidates();
 }
 
 async function renderSkills() {
