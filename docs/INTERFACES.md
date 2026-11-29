@@ -158,3 +158,11 @@ Header with live state, workspace sidebar (full-width view on narrow terminals),
 chat with code gutters and tool chips, slash-command popup, multi-line input (`\` + Enter),
 input history, and a file viewer. **Esc** stops a running answer. File writes open an approval
 modal with a diff: `y` approve, `n` reject, `a` always allow that tool for the session.
+
+## First-run assistant in Studio
+
+On first start Studio shows a full-screen assistant (also reachable at `#setup`): name, how you
+heard about GENESIS, autonomy level, plugins (listed as "Soon"), a one-click model list with a
+recommendation for this device, then live install progress with tips. It uses the same
+`setup_core` logic as the terminal app through `/api/setup/state`, `/profile`, `/install`,
+`/install/status` and `/install/cancel`. Saving the autonomy level takes effect immediately.

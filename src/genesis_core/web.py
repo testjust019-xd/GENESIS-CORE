@@ -33,6 +33,7 @@ from genesis_core.evolution_feedback import EvolutionFeedbackEngine, FeedbackErr
 from genesis_core.skills import SkillError, SkillStore
 from genesis_core.state import StateStore
 from genesis_core.tools import ToolError
+from genesis_core.web_setup import build_router as build_setup_router
 
 app = FastAPI(title="GENESIS CORE Studio", version=__version__)
 store = StateStore()
@@ -52,9 +53,11 @@ learning_engine = LearningEngine(store)
 evaluation_engine = EvaluationEngine(store)
 feedback_engine = EvolutionFeedbackEngine(store, evaluation_engine, experience_store)
 STUDIO_DIR = Path(__file__).parent / "static" / "studio"
-STUDIO_FILES = {"studio.css": "text/css", "studio.js": "application/javascript"}
+STUDIO_FILES = {"studio.css": "text/css", "studio.js": "application/javascript", "setup.js": "application/javascript"}
 skill_store = SkillStore(store.database_path, {item['name'] for item in tool_executor.registry.list()})
 artifact_store = ArtifactStore(store.database_path)
+app.include_router(build_setup_router(lambda profile: tool_executor.permissions.profile.update(
+    {"auto_allow_capabilities": profile["auto_allow_capabilities"]})))
 
 
 class ArtifactInput(BaseModel):
