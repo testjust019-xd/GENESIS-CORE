@@ -33,7 +33,7 @@ def api(tmp_path, monkeypatch):
 def test_state_lists_questions_models_and_locked_plugins(api):
     data = api.get("/state")
     assert data["needed"] is True
-    assert {o["key"] for o in data["autonomy"]} == {"careful", "balanced", "trusted"}
+    assert {o["key"] for o in data["autonomy"]} == {"careful", "balanced", "trusted", "explorer"}
     assert any(o["key"] == "github" for o in data["heard_from"])
     assert data["plugins"] and not any(p["available"] for p in data["plugins"])
     assert sum(1 for m in data["models"] if m["recommended"]) == 1
