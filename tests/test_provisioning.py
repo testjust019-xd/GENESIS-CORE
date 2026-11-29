@@ -168,3 +168,30 @@ def test_check_only_changes_nothing():
     steps = prov.provision_all(check_only=True)
     assert {s.name for s in steps} >= {"llama.cpp engine", "ollama", "searxng"}
     assert prov.find_installed_engine() is None
+
+
+def test_install_engine_falls_back_to_an_older_release_with_the_linux_build():
+    archive = make_zip({"build/bin/llama-server": b"binary"})
+    unfinished = {"tag_name": "b10000", "assets": [{"name": "llama-b10000-bin-macos-arm64.tar.gz",
+                                                    "browser_download_url": "https://github.com/x/mac.tar.gz"}]}
+    complete = release_for(archive)
+    inner = opener_for(complete, archive)
+
+    def opener(request, timeout=0):
+        if request.full_url.startswith("https://api.github.com"):
+            return FakeResponse(json.dumps([unfinished, complete]).encode())
+        return inner(request, timeout)
+
+    path = prov.install_engine(report=lambda _: None, opener=opener)
+    assert path.endswith("llama-server")
+    assert (prov.engines_dir() / "b9999").exists()
+
+
+def test_install_engine_error_mentions_how_many_releases_were_checked():
+    only_mac = [{"tag_name": f"b{i}", "assets": [{"name": "llama-b1-bin-macos-arm64.zip"}]} for i in range(3)]
+
+    def opener(request, timeout=0):
+        return FakeResponse(json.dumps(only_mac).encode())
+
+    with pytest.raises(prov.ProvisionError, match="3 most recent"):
+        prov.install_engine(report=lambda _: None, opener=opener)
