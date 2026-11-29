@@ -171,6 +171,9 @@ class Workbench:
         self.always: set[str] = set()
         self.slash_index = 0
         self.quit = False
+        self.starting = False
+        self.model_ok = on_model_ready is None
+        self.model_lock = threading.Lock()
         self._approval_event = threading.Event()
         self._approval_result = False
 
@@ -221,6 +224,8 @@ class Workbench:
         spin = G["spin"][self.tick % len(G["spin"])]
         if self.modal and self.modal.get("kind") == "approval":
             return "!", "needs your approval", "warn"
+        if self.starting:
+            return spin, "starting your model", "accent"
         if self.busy:
             running = next((e for e in reversed(self.events) if e["status"] == "running"), None)
             if running:
@@ -429,10 +434,34 @@ class Workbench:
                 return False
         return self._approval_result
 
+    def ensure_model(self) -> None:
+        """Start the model (and its engine) once; errors are raised so the user sees the real reason."""
+        if self.model_ok:
+            return
+        with self.model_lock:
+            if self.model_ok:
+                return
+            self.starting = True
+            try:
+                label = self.on_model_ready() if self.on_model_ready else None
+                if isinstance(label, str) and label:
+                    self.model_label = label
+                self.model_ok = True
+                self.error = ""
+            finally:
+                self.starting = False
+
+    def _warm_up(self) -> None:
+        """Start the model in the background as soon as the workbench opens."""
+        try:
+            self.ensure_model()
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {str(exc)[:600]}" + self._log_error(exc)
+            self.set_mood("error", 6.0)
+
     def _chat(self, content: str) -> None:
         try:
-            if self.on_model_ready:
-                self.on_model_ready()
+            self.ensure_model()
             self.agent.chat(self.session_id, content, on_token=self._token, on_activity=self._activity,
                             on_approval=self._approval)
             self.set_mood("happy", 3.0)
@@ -684,6 +713,8 @@ class Workbench:
 
     # ------------------------------------------------------------- main loop
     def run(self) -> None:
+        if not self.model_ok:
+            threading.Thread(target=self._warm_up, daemon=True).start()
         try:
             while not self.quit:
                 self.draw()

@@ -53,7 +53,7 @@ def _saved_native() -> Path | None:
     return path if path and path.is_file() else None
 
 
-def _prepare_engine(native: NativeRuntime) -> bool:
+def _prepare_engine(native: NativeRuntime, quiet: bool = False) -> bool:
     """Make sure llama-server exists, installing it automatically unless disabled."""
     from genesis_core import provisioning
 
@@ -62,13 +62,16 @@ def _prepare_engine(native: NativeRuntime) -> bool:
         return True
     if not provisioning.auto_enabled():
         return False
-    print(ui.info("The llama.cpp engine is missing; GENESIS is installing it."))
+    say = (lambda *_: None) if quiet else print  # the full-screen workbench must not print under curses
+    say(ui.info("The llama.cpp engine is missing; GENESIS is installing it."))
     try:
-        native.engine = provisioning.install_engine(report=lambda m: print(ui.paint("  " + m, "dim")))
+        native.engine = provisioning.install_engine(report=lambda m: say(ui.paint("  " + m, "dim")))
     except provisioning.ProvisionError as exc:
-        print(ui.error(str(exc)))
+        say(ui.error(str(exc)))
+        if quiet:
+            raise NativeRuntimeError(str(exc)) from exc
         return False
-    print(ui.ok("Engine ready."))
+    say(ui.ok("Engine ready."))
     return True
 
 
@@ -129,6 +132,17 @@ def run_tui(workbench_only: bool = False) -> int:
                 print(ui.ok(f"Running {model_label} (managed by GENESIS)."))
             except NativeRuntimeError as exc:
                 print(ui.error(str(exc)))
+    def start_model_for_workbench() -> str:
+        """Called inside the workbench: install the engine if needed, start the model, or say exactly why not."""
+        nonlocal model_label
+        if agent.adapter is None and not read_settings().get("model") and _saved_native():
+            if not _prepare_engine(native, quiet=True):
+                raise NativeRuntimeError(
+                    "The llama.cpp engine is not installed and could not be installed automatically. "
+                    "Run `genesis provision` (or install Ollama and `ollama pull qwen2.5:3b`), then retry.")
+            model_label = _activate_native(agent, native, _saved_native())
+        return model_label
+
     def toolbar() -> str:
         latest = evaluator.history(limit=1)
         return ui.toolbar_text(model_label, (store.get_session(current) or {}).get("title", "No session"),
@@ -141,8 +155,8 @@ def run_tui(workbench_only: bool = False) -> int:
         except Exception:  # never let the optional UI break the plain prompt
             pt_input = None
     if workbench_only:
-        ensure_model()
-        if run_workbench(agent, store, current, genesis_home / "workspace", model_label):
+        if run_workbench(agent, store, current, genesis_home / "workspace", model_label,
+                         on_model_ready=start_model_for_workbench):
             return 0
         print(ui.warn("The full-screen workspace needs a real interactive terminal; opening the classic prompt."))
     ui.set_avatar_style((read_settings().get("avatar") or {}).get("style"))
@@ -259,9 +273,9 @@ def run_tui(workbench_only: bool = False) -> int:
         if command == "/help":
             print(ui.render_help(" ".join(args)))
         elif command in {"/workbench", "/ui"}:
-            ensure_model()
             if not run_workbench(
                 agent, store, current, genesis_home / "workspace", model_label,
+                on_model_ready=start_model_for_workbench,
             ):
                 print(ui.warn("Full-screen workbench needs a real interactive terminal (TTY)."))
                 print(ui.paint("  Try again in a local terminal, SSH session, or Codespaces terminal.", "dim"))

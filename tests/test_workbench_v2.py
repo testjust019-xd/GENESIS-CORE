@@ -180,3 +180,27 @@ def test_chat_error_is_wrapped_fully_and_logged(env, tmp_path, monkeypatch):
     assert canvas.seen("END")  # not truncated to one line
     assert canvas.seen("details:")
     assert "connection refused" in (tmp_path / "home" / "logs" / "workbench.log").read_text(encoding="utf-8")
+
+
+def test_model_starts_in_the_background_and_label_updates(env):
+    calls = []
+    wb, canvas = make(env, idle(25) + ["f10"], on_model_ready=lambda: calls.append(1) or "native/real-model.gguf")
+    run(wb)
+    assert calls == [1] and wb.model_label == "native/real-model.gguf"
+    assert canvas.seen("native/real-model.gguf")
+
+
+def test_model_start_failure_shows_the_reason_and_is_retried_on_send(env):
+    attempts = []
+
+    def start():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("engine missing: run genesis provision")
+        return "native/ok.gguf"
+
+    wb, canvas = make(env, idle(20) + list("hi") + ["enter"] + idle(40) + ["f10"], on_model_ready=start)
+    run(wb)
+    assert len(attempts) == 2 and wb.model_label == "native/ok.gguf"
+    assert wb.model_ok and canvas.seen("engine missing")
+    assert canvas.seen("print(1)")  # the chat went through after the retry
