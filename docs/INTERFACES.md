@@ -150,3 +150,11 @@ Running `genesis` in a terminal opens GENESIS's own full-screen app (curses alte
 Autonomy levels map to permission profiles: *Careful* asks before every change and network request, *Balanced* lets GENESIS edit files in its own workspace, *Trusted* also lets it use web search. Explicit deny rules always win.
 
 `genesis tui` (classic prompt) and `genesis studio` (web) still work directly. Without a TTY, bare `genesis` prints the help.
+
+## Terminal workbench v2
+
+The full-screen workbench runs on the shared `Canvas`, so it is tested without a terminal.
+Header with live state, workspace sidebar (full-width view on narrow terminals), markdown-lite
+chat with code gutters and tool chips, slash-command popup, multi-line input (`\` + Enter),
+input history, and a file viewer. **Esc** stops a running answer. File writes open an approval
+modal with a diff: `y` approve, `n` reject, `a` always allow that tool for the session.
