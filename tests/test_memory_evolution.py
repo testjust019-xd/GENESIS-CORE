@@ -75,7 +75,10 @@ def test_candidate_evidence_is_revalidated_before_observer_call(tmp_path):
     state, memories, conversations, engine, adapter = setup(tmp_path)
     candidate = make_candidate(state, conversations)
     with sqlite3_connect(state.database_path) as db:
-        db.execute("DELETE FROM messages WHERE id = ?", (candidate["source_message_ids"][0],))
+        db.execute(
+            "UPDATE memory_candidates SET evidence = ? WHERE id = ?",
+            ("This quote is no longer present in the source.", candidate["id"]),
+        )
 
     review = engine.verify_candidate(candidate["id"])
     assert review["status"] == "rejected"
