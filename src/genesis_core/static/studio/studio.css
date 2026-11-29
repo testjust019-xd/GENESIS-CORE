@@ -470,3 +470,4 @@ body.setup-open .shell { visibility: hidden; }
 .xp-audit time { color: var(--dusk); font-size: 13px; min-width: 76px; }
 
 .xp-sum { white-space: pre-wrap; }
+.xp-sources { display: flex; gap: 16px; flex-wrap: wrap; color: var(--dusk); }

@@ -53,6 +53,6 @@ def run_explore(args: Any, engine: explorer.ExplorerEngine | None = None, out=pr
     state = "on" if explorer.explorer_enabled() else "off (choose the Explorer autonomy level to enable it)"
     out(f"Explorer is {state}. Runs today: {engine.runs_today()}/{budgets['max_runs_per_day']}.")
     for topic in engine.list_topics():
-        out(f"  [{'x' if topic['enabled'] else ' '}] {topic['title']} ({topic['kind']}) last: {topic['last_run_at'] or 'never'}")
+        out(f"  [{'x' if topic['enabled'] else ' '}] {topic['title']} ({topic['kind']}; {'+'.join(topic['sources'])}) last: {topic['last_run_at'] or 'never'}")
     out(f"Pending notes: {len(engine.inbox())}. Try --inbox, --once, --audit.")
     return 0

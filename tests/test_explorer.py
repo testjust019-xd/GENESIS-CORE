@@ -47,7 +47,7 @@ def enable():
 
 def test_default_topics_cover_trends_and_language(env):
     kinds = {t["kind"] for t in env[0].list_topics()}
-    assert kinds == {"trends", "language"}
+    assert kinds == {"trends", "language", "custom"}
 
 
 def test_tick_does_nothing_unless_explorer_level_and_idle(env):

@@ -609,6 +609,7 @@ const BUDGET_LABELS = [
   ['min_minutes_between_runs', 'Minutes between runs'], ['idle_minutes', 'Idle minutes before starting'],
 ];
 const KIND_LABEL = { trends: 'Trends', language: 'Language', custom: 'Custom' };
+const SOURCE_LABEL = { web: 'Web', youtube: 'YouTube', github: 'GitHub' };
 let explorerPoll = null;
 
 async function renderExplorer() {
@@ -649,7 +650,7 @@ async function renderExplorer() {
       h('p', { class: 'warnline', text: 'Unverified. Written from web snippets: check the sources before you rely on it.' }),
       h('div', { class: 'xp-sum', text: n.summary }),
       h('details', {}, h('summary', { text: `${n.sources.length} sources` }),
-        h('ul', {}, n.sources.map(x => h('li', {}, `[${x.n}] `, link(x.url, x.title))))),
+        h('ul', {}, n.sources.map(x => h('li', {}, `[${x.n}] `, link(x.url, x.title), x.origin && x.origin !== 'web' ? h('span', { class: 'tag', text: SOURCE_LABEL[x.origin] || x.origin }) : null)))),
       h('div', { class: 'acts' },
         h('button', { class: 'btn primary', type: 'button', text: 'Add to Library', onclick: () => act(() => api(`/api/explorer/inbox/${n.id}`, { method: 'POST', body: { decision: 'approve' } }), 'Added to the Library') }),
         h('button', { class: 'btn danger', type: 'button', text: 'Reject', onclick: () => act(() => api(`/api/explorer/inbox/${n.id}`, { method: 'POST', body: { decision: 'reject' } }), 'Rejected') })))));
@@ -658,16 +659,20 @@ async function renderExplorer() {
   const drawTopics = () => {
     const title = h('input', { placeholder: 'Topic, for example Baileys updates', 'aria-label': 'Topic title', maxlength: 120 });
     const query = h('input', { placeholder: 'What to search for', 'aria-label': 'Search query', maxlength: 300 });
+    const picks = Object.fromEntries(Object.keys(SOURCE_LABEL).map(k => [k, h('input', { type: 'checkbox', checked: k === 'web', id: 'src-' + k })]));
     body.replaceChildren(
       h('ul', { class: 'xp-topics' }, st.topics.map(t => h('li', {},
         h('label', {}, h('input', { type: 'checkbox', checked: !!t.enabled, onchange: e => act(() => api(`/api/explorer/topics/${t.id}`, { method: 'PATCH', body: { enabled: e.target.checked } })) }),
-          ' ', h('b', { text: t.title }), h('span', { class: 'tag', text: KIND_LABEL[t.kind] || t.kind })),
+          ' ', h('b', { text: t.title }), h('span', { class: 'tag', text: KIND_LABEL[t.kind] || t.kind }), (t.sources || ['web']).map(x => h('span', { class: 'tag', text: SOURCE_LABEL[x] || x }))),
         h('small', { text: t.query + (t.last_run_at ? ' · last ' + ago(t.last_run_at) : ' · never researched') }),
         h('span', { class: 'acts' },
           h('button', { class: 'btn', type: 'button', text: 'Research', disabled: !!st.running, onclick: () => act(() => api('/api/explorer/run', { method: 'POST', body: { topic_id: t.id } }), 'Research started') }),
           h('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: () => act(() => api(`/api/explorer/topics/${t.id}`, { method: 'DELETE' })) }))))),
       h('div', { class: 'xp-add' }, title, query,
-        h('button', { class: 'btn primary', type: 'button', text: 'Add topic', onclick: () => act(() => api('/api/explorer/topics', { method: 'POST', body: { title: title.value, query: query.value } }), 'Topic added') })));
+        h('div', { class: 'xp-sources', role: 'group', 'aria-label': 'Where to look' },
+          Object.entries(SOURCE_LABEL).map(([k, label]) => h('label', {}, picks[k], ' ' + label))),
+        h('small', { style: 'color:var(--dusk)', text: 'YouTube and GitHub are read-only and public: no account, no downloads.' }),
+        h('button', { class: 'btn primary', type: 'button', text: 'Add topic', onclick: () => act(() => api('/api/explorer/topics', { method: 'POST', body: { title: title.value, query: query.value, sources: Object.keys(picks).filter(k => picks[k].checked) } }), 'Topic added') })));
   };
 
   const drawActivity = async () => {

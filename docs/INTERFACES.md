@@ -190,3 +190,12 @@ The **Explorer** view shows the state (on, paused, running), the review inbox (a
 reject), topics, the activity log and the limits. A background worker starts with Studio and does
 nothing unless the Explorer level is on and the user has been idle for the configured time.
 Routes: `/api/explorer/{state,level,pause,budgets,topics,run,inbox,audit}`.
+
+### Explorer sources
+
+A topic can read from **Web** (the configured search provider), **YouTube** and **GitHub**.
+GitHub: public repository search and READMEs through the unauthenticated REST API. YouTube:
+videos found through the search provider, then public captions when they exist; no video
+download, no account. Hosts are allow-listed, responses are size-capped, and if one source fails
+the others still produce a note. Unauthenticated GitHub access is rate-limited (about 60
+requests per hour), which the daily run budget keeps well below.
