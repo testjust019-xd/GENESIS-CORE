@@ -38,7 +38,7 @@ def api(tmp_path, monkeypatch):
 
 def test_state_seeds_topics_and_level_toggle_applies_permissions(api):
     st = api.call("GET", "/state")
-    assert st["enabled"] is False and {t["kind"] for t in st["topics"]} == {"trends", "language"}
+    assert st["enabled"] is False and {t["kind"] for t in st["topics"]} == {"trends", "language", "custom"}
     st = api.call("POST", "/level", web_explorer.LevelInput(enabled=True))
     assert st["level"] and st["enabled"]
     assert api.applied[-1] == {"auto_allow_capabilities": ["workspace_write", "research_network"]}
