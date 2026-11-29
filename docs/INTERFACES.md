@@ -166,3 +166,10 @@ heard about GENESIS, autonomy level, plugins (listed as "Soon"), a one-click mod
 recommendation for this device, then live install progress with tips. It uses the same
 `setup_core` logic as the terminal app through `/api/setup/state`, `/profile`, `/install`,
 `/install/status` and `/install/cancel`. Saving the autonomy level takes effect immediately.
+
+## Files view and diff approvals in Studio
+
+The **Files** view browses GENESIS's workspace (read-only, confined to it, text files up to 256 KB)
+with a line-numbered viewer and an "Ask GENESIS" shortcut. When GENESIS asks to write a file, the
+approval card shows the exact diff (`POST /api/workspace/diff`) instead of raw arguments.
+Routes: `GET /api/workspace/tree`, `GET /api/workspace/file`, `POST /api/workspace/diff`.
