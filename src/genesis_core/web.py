@@ -35,6 +35,9 @@ from genesis_core.skills import SkillError, SkillStore
 from genesis_core.state import StateStore
 from genesis_core.tools import ToolError
 from genesis_core.web_setup import build_router as build_setup_router
+from genesis_core.web_explorer import Activity, build_router as build_explorer_router
+from genesis_core.explorer import ExplorerEngine, ExplorerWorker
+from genesis_core.adapters import create_chat_adapter
 from genesis_core.web_workspace import build_router as build_workspace_router
 
 app = FastAPI(title="GENESIS CORE Studio", version=__version__)
@@ -58,6 +61,31 @@ STUDIO_DIR = Path(__file__).parent / "static" / "studio"
 STUDIO_FILES = {"studio.css": "text/css", "studio.js": "application/javascript", "setup.js": "application/javascript"}
 skill_store = SkillStore(store.database_path, {item['name'] for item in tool_executor.registry.list()})
 artifact_store = ArtifactStore(store.database_path)
+explorer_engine = ExplorerEngine(store, research=research_engine, knowledge=knowledge_store,
+                                 summarizer=lambda messages: create_chat_adapter().chat(messages))
+activity = Activity()
+explorer_worker = ExplorerWorker(explorer_engine, lambda: activity.last)
+app.include_router(build_explorer_router(explorer_engine, lambda profile: tool_executor.permissions.profile.update(
+    {"auto_allow_capabilities": profile["auto_allow_capabilities"]})))
+
+
+@app.middleware("http")
+async def _track_activity(request, call_next):
+    if request.method == "POST" and request.url.path.startswith("/api/sessions"):
+        activity.touch()
+    return await call_next(request)
+
+
+@app.on_event("startup")
+def _start_explorer() -> None:
+    explorer_worker.start()
+
+
+@app.on_event("shutdown")
+def _stop_explorer() -> None:
+    explorer_worker.stop()
+
+
 app.include_router(build_workspace_router(Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis")) / "workspace"))
 app.include_router(build_setup_router(lambda profile: tool_executor.permissions.profile.update(
     {"auto_allow_capabilities": profile["auto_allow_capabilities"]})))

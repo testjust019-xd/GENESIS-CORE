@@ -183,3 +183,10 @@ between runs (`genesis explore` shows them); every step is in the audit log (`--
 are unverified notes in an inbox. Memory, skills and code are never changed automatically: an
 approved note (`--approve ID`) is added to the Library, a rejected one is dropped. `--pause` and
 `--resume` stop and restart background research. Studio and terminal views for the inbox come next.
+
+### Explorer in Studio
+
+The **Explorer** view shows the state (on, paused, running), the review inbox (add to Library or
+reject), topics, the activity log and the limits. A background worker starts with Studio and does
+nothing unless the Explorer level is on and the user has been idle for the configured time.
+Routes: `/api/explorer/{state,level,pause,budgets,topics,run,inbox,audit}`.

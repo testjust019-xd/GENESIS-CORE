@@ -157,6 +157,7 @@ const VIEWS = {
   missions: { title: 'Missions', load: renderMissions },
   memory: { title: 'Memory', load: renderMemory },
   files: { title: 'Files', load: renderFiles },
+  explorer: { title: 'Explorer', load: renderExplorer },
   library: { title: 'Library', load: renderLibrary },
   skills: { title: 'Skills', load: renderSkills },
   artifacts: { title: 'Artifacts', load: renderArtifacts },
@@ -599,6 +600,106 @@ async function renderFiles() {
   viewer.append(empty('Pick a file', 'Choose a file on the left to read it here.'));
   await showDir(fileState.path);
   if (fileState.open) showFile(fileState.open);
+}
+
+
+// ---------- explorer ----------
+const BUDGET_LABELS = [
+  ['max_runs_per_day', 'Research runs per day'], ['max_results_per_run', 'Results per run'],
+  ['min_minutes_between_runs', 'Minutes between runs'], ['idle_minutes', 'Idle minutes before starting'],
+];
+const KIND_LABEL = { trends: 'Trends', language: 'Language', custom: 'Custom' };
+let explorerPoll = null;
+
+async function renderExplorer() {
+  const view = $('#view-explorer');
+  clearInterval(explorerPoll);
+  const page = pageShell('Explorer', 'While you are away, GENESIS can read up on current trends and on how people write. Nothing it finds is trusted until you approve it.');
+  const status = h('div', { class: 'xp-status' });
+  const body = h('div');
+  view.replaceChildren(page);
+  page.append(status, h('div', { class: 'bar' }, tabs([['inbox', 'Inbox'], ['topics', 'Topics'], ['activity', 'Activity'], ['budgets', 'Limits']], app.xpTab || 'inbox', v => { app.xpTab = v; draw(); })), body);
+  let st = null;
+
+  const act = async (fn, okMsg) => {
+    try { await fn(); if (okMsg) toast(okMsg, 'good'); await load(); } catch (e) { toast(e.message, 'bad'); }
+  };
+
+  const drawStatus = () => {
+    const on = st.enabled;
+    status.replaceChildren(
+      h('div', {},
+        h('b', { text: st.running ? `Researching “${st.running}”…` : on ? 'Explorer is on' : st.level ? 'Explorer is paused' : 'Explorer is off' }),
+        h('small', { text: on ? ` Works after ${st.budgets.idle_minutes} idle minutes · ${st.runs_today} of ${st.budgets.max_runs_per_day} runs today` : st.level ? ' Resume it to let GENESIS research again.' : ' Turn it on to give GENESIS the Explorer autonomy level.' }),
+        st.last_error ? h('div', { class: 'setup-error', role: 'alert', text: st.last_error }) : null),
+      h('div', { class: 'acts' },
+        !st.level ? h('button', { class: 'btn primary', type: 'button', text: 'Turn on', onclick: () => act(() => api('/api/explorer/level', { method: 'POST', body: { enabled: true } }), 'Explorer is on') })
+          : [h('button', { class: 'btn', type: 'button', text: st.paused ? 'Resume' : 'Pause', onclick: () => act(() => api('/api/explorer/pause', { method: 'POST', body: { paused: !st.paused } })) }),
+             h('button', { class: 'btn', type: 'button', text: 'Turn off', onclick: () => act(() => api('/api/explorer/level', { method: 'POST', body: { enabled: false } }), 'Back to Trusted') })],
+        h('button', { class: 'btn', type: 'button', text: 'Research now', disabled: !!st.running, onclick: () => act(() => api('/api/explorer/run', { method: 'POST', body: {} }), 'Research started') })));
+    if (st.running) explorerPoll = setInterval(() => { if (app.view !== 'explorer') clearInterval(explorerPoll); else load(); }, 3000);
+  };
+
+  const drawInbox = async () => {
+    body.replaceChildren(h('p', { class: 'sub', style: 'color:var(--dusk)', text: 'Loading…' }));
+    const { notes } = await api('/api/explorer/inbox');
+    if (!notes.length) { body.replaceChildren(empty('Nothing to review', 'Notes GENESIS writes while idle will wait here. Try “Research now”.')); return; }
+    body.replaceChildren(...notes.map(n => h('article', { class: 'xp-note' },
+      h('h3', { text: n.title }),
+      h('p', { class: 'warnline', text: 'Unverified. Written from web snippets: check the sources before you rely on it.' }),
+      h('div', { class: 'xp-sum', text: n.summary }),
+      h('details', {}, h('summary', { text: `${n.sources.length} sources` }),
+        h('ul', {}, n.sources.map(x => h('li', {}, `[${x.n}] `, link(x.url, x.title))))),
+      h('div', { class: 'acts' },
+        h('button', { class: 'btn primary', type: 'button', text: 'Add to Library', onclick: () => act(() => api(`/api/explorer/inbox/${n.id}`, { method: 'POST', body: { decision: 'approve' } }), 'Added to the Library') }),
+        h('button', { class: 'btn danger', type: 'button', text: 'Reject', onclick: () => act(() => api(`/api/explorer/inbox/${n.id}`, { method: 'POST', body: { decision: 'reject' } }), 'Rejected') })))));
+  };
+
+  const drawTopics = () => {
+    const title = h('input', { placeholder: 'Topic, for example Baileys updates', 'aria-label': 'Topic title', maxlength: 120 });
+    const query = h('input', { placeholder: 'What to search for', 'aria-label': 'Search query', maxlength: 300 });
+    body.replaceChildren(
+      h('ul', { class: 'xp-topics' }, st.topics.map(t => h('li', {},
+        h('label', {}, h('input', { type: 'checkbox', checked: !!t.enabled, onchange: e => act(() => api(`/api/explorer/topics/${t.id}`, { method: 'PATCH', body: { enabled: e.target.checked } })) }),
+          ' ', h('b', { text: t.title }), h('span', { class: 'tag', text: KIND_LABEL[t.kind] || t.kind })),
+        h('small', { text: t.query + (t.last_run_at ? ' · last ' + ago(t.last_run_at) : ' · never researched') }),
+        h('span', { class: 'acts' },
+          h('button', { class: 'btn', type: 'button', text: 'Research', disabled: !!st.running, onclick: () => act(() => api('/api/explorer/run', { method: 'POST', body: { topic_id: t.id } }), 'Research started') }),
+          h('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: () => act(() => api(`/api/explorer/topics/${t.id}`, { method: 'DELETE' })) }))))),
+      h('div', { class: 'xp-add' }, title, query,
+        h('button', { class: 'btn primary', type: 'button', text: 'Add topic', onclick: () => act(() => api('/api/explorer/topics', { method: 'POST', body: { title: title.value, query: query.value } }), 'Topic added') })));
+  };
+
+  const drawActivity = async () => {
+    const { entries } = await api('/api/explorer/audit');
+    body.replaceChildren(entries.length ? h('ul', { class: 'xp-audit' }, entries.map(e => h('li', { class: e.status },
+      h('time', { text: ago(e.created_at) }), h('b', { text: e.actor + ' · ' + e.action.replace(/_/g, ' ') }), ' ', e.target, e.detail ? h('small', { text: ' ' + e.detail }) : null)))
+      : empty('No activity yet', 'Everything GENESIS does on its own is recorded here.'));
+  };
+
+  const drawBudgets = () => {
+    const inputs = {};
+    body.replaceChildren(h('p', { class: 'lead', text: 'Explorer stops by itself when it reaches these limits.' }),
+      h('div', { class: 'xp-budgets' }, BUDGET_LABELS.map(([key, label]) => {
+        inputs[key] = h('input', { type: 'number', min: '1', value: String(st.budgets[key]), id: 'b-' + key });
+        return h('div', {}, h('label', { for: 'b-' + key, text: label }), inputs[key]);
+      })),
+      h('button', { class: 'btn primary', type: 'button', text: 'Save limits', onclick: () => act(() => api('/api/explorer/budgets', { method: 'POST', body: Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, parseInt(i.value, 10)])) }), 'Limits saved') }));
+  };
+
+  const draw = () => {
+    const tab = app.xpTab || 'inbox';
+    if (tab === 'inbox') drawInbox().catch(e => body.replaceChildren(empty('Cannot load the inbox', e.message)));
+    else if (tab === 'topics') drawTopics();
+    else if (tab === 'activity') drawActivity().catch(e => body.replaceChildren(empty('Cannot load activity', e.message)));
+    else drawBudgets();
+  };
+  const load = async () => {
+    clearInterval(explorerPoll);
+    try { st = await api('/api/explorer/state'); } catch (e) { status.replaceChildren(empty('Explorer is unavailable', e.message)); return; }
+    drawStatus(); draw();
+  };
+  await load();
 }
 
 // ---------- views ----------
