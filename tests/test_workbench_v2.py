@@ -165,3 +165,18 @@ def test_small_terminal_message(env):
     canvas = FakeCanvas(["f10"], width=30, height=8)
     Workbench(canvas, FakeAgent(store), store, sid, ws, "m").run()
     assert canvas.seen("enlarge")
+
+
+def test_chat_error_is_wrapped_fully_and_logged(env, tmp_path, monkeypatch):
+    monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "home"))
+    store, _, _ = env
+
+    class Boom:
+        def chat(self, *a, **k):
+            raise RuntimeError("connection refused while talking to llama-server on port 41234 " + "x" * 120 + " END")
+
+    wb, canvas = make(env, list("hi") + ["enter"] + idle(30) + ["f10"], Boom())
+    run(wb)
+    assert canvas.seen("END")  # not truncated to one line
+    assert canvas.seen("details:")
+    assert "connection refused" in (tmp_path / "home" / "logs" / "workbench.log").read_text(encoding="utf-8")

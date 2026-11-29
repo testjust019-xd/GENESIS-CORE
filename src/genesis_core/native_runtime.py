@@ -47,6 +47,14 @@ def find_engine(env: dict[str, str] | None = None) -> str | None:
     return find_installed_engine()
 
 
+def log_dir() -> Path:
+    import os
+
+    path = Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis")) / "logs"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -71,6 +79,21 @@ class NativeRuntime:
         self.port: int | None = None
         self.model_path: Path | None = None
         self._registered = False
+
+    log_path: Path | None = None
+
+    def log_tail(self, lines: int = 6) -> str:
+        """Last lines of the engine's own output, so a crash is never silent."""
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace") if self.log_path else ""
+        except OSError:
+            return ""
+        return "\n".join(line for line in text.splitlines()[-lines:] if line.strip())
+
+    def _log_hint(self) -> str:
+        tail = self.log_tail(4)
+        where = f" Full log: {self.log_path}" if self.log_path else ""
+        return (f"\nEngine said: {tail}" if tail else "") + where
 
     @property
     def base_url(self) -> str:
@@ -100,10 +123,15 @@ class NativeRuntime:
         env = dict(os.environ)
         engine_dir = str(Path(self.engine).resolve().parent)
         env["LD_LIBRARY_PATH"] = engine_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
-        self.process = subprocess.Popen(
-            build_command(self.engine, model_path, self.port, context, threads),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env,
-        )
+        self.log_path = log_dir() / "llama-server.log"
+        log = self.log_path.open("wb")
+        try:
+            self.process = subprocess.Popen(
+                build_command(self.engine, model_path, self.port, context, threads),
+                stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+            )
+        finally:
+            log.close()  # the child keeps its own handle
         if not self._registered:
             atexit.register(self.stop)
             self._registered = True
@@ -116,7 +144,8 @@ class NativeRuntime:
             if self.process is None or self.process.poll() is not None:
                 code = self.process.returncode if self.process else "?"
                 self.stop()
-                raise NativeRuntimeError(f"llama-server exited early (code {code}). The model may not fit in memory.")
+                raise NativeRuntimeError(f"llama-server exited early (code {code}). The model may not fit in memory."
+                                         + self._log_hint())
             try:
                 with urlopen(f"{self.base_url}/health", timeout=2) as response:
                     payload = json.loads(response.read().decode("utf-8") or "{}")
@@ -126,7 +155,7 @@ class NativeRuntime:
                 pass  # still loading (503) or not listening yet
             time.sleep(0.5)
         self.stop()
-        raise NativeRuntimeError("llama-server did not become ready in time.")
+        raise NativeRuntimeError("llama-server did not become ready in time." + self._log_hint())
 
     def stop(self) -> None:
         process, self.process = self.process, None

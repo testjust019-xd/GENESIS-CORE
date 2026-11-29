@@ -191,6 +191,12 @@ def wrap(text: str, width: int) -> list[str]:
     for paragraph in text.split("\n"):
         current = ""
         for word in paragraph.split():
+            while len(word) > width:  # a long path or URL must not run off the screen
+                if current:
+                    lines.append(current)
+                    current = ""
+                lines.append(word[:width])
+                word = word[width:]
             if current and len(current) + 1 + len(word) > width:
                 lines.append(current)
                 current = word

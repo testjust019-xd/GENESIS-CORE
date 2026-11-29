@@ -261,10 +261,11 @@ class Workbench:
                     took = f"  {event['took']:.1f}s" if event.get("took") else ""
                     lines.append((f"  {mark} {event['tool']}{took}", st))
             if self.error:
-                lines.extend([("", "plain"), ("  " + self.error, "err")])
+                lines.append(("", "plain"))
+                lines.extend(("  " + part, "err") for part in wrap(self.error, max(10, area_w - 2)))
             if self.busy and self.live is None and not self.events:
                 lines.append(("  " + G["spin"][self.tick % len(G["spin"])] + " thinking…", "accent"))
-        if not self.messages and not self.busy and self.live is None:
+        if not self.messages and not self.busy and self.live is None and not self.error:
             self._draw_empty(left, width, height)
             return
         max_scroll = max(0, len(lines) - area_h)
@@ -439,16 +440,34 @@ class Workbench:
             self.set_mood("stopped", 3.0)
             self.toast("Stopped")
         except Exception as exc:
-            self.error = f"{type(exc).__name__}: {str(exc)[:200]}" if str(exc) else type(exc).__name__
+            self.error = f"{type(exc).__name__}: {str(exc)[:600]}" if str(exc) else type(exc).__name__
+            self.error += self._log_error(exc)
             self.set_mood("error", 6.0)
         finally:
             with self.lock:
                 self.messages = self.store.list_messages(self.session_id)
+                if self.error and not any(m.get("role") == "user" and m.get("content") == content for m in self.messages[-2:]):
+                    # the agent failed before saving the question: keep it on screen next to the error
+                    self.messages = self.messages + [{"role": "user", "content": content}]
                 self.live = None
                 self.busy = False
                 if self.modal and self.modal.get("kind") == "approval":
                     self.modal = None
             self.scroll = 0
+
+    def _log_error(self, exc: Exception) -> str:
+        """Keep the full traceback on disk and say where; failures here must never hide the error."""
+        import traceback
+
+        try:
+            from genesis_core.native_runtime import log_dir
+
+            path = log_dir() / "workbench.log"
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + "".join(traceback.format_exception(exc)) + "\n")
+            return f"  (details: {path})"
+        except Exception:
+            return ""
 
     # ------------------------------------------------------------- input
     def send(self) -> None:

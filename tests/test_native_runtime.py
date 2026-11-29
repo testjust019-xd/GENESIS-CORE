@@ -64,3 +64,20 @@ def test_engine_crash_is_reported(tmp_path):
     crash = make_engine(tmp_path, "#!/bin/sh\nexit 3\n")
     with pytest.raises(nr.NativeRuntimeError, match="exited early"):
         nr.NativeRuntime(engine=crash).start(model, ready_timeout=10)
+
+
+def test_early_exit_reports_what_the_engine_said(tmp_path, monkeypatch):
+    import stat
+
+    from genesis_core.native_runtime import NativeRuntime, NativeRuntimeError
+
+    monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "home"))
+    engine = tmp_path / "llama-server"
+    engine.write_text("#!/bin/sh\necho 'error: failed to load model (out of memory)' >&2\nexit 3\n")
+    engine.chmod(engine.stat().st_mode | stat.S_IEXEC)
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x")
+    runtime = NativeRuntime(str(engine))
+    with pytest.raises(NativeRuntimeError) as err:
+        runtime.start(model, ready_timeout=10)
+    assert "out of memory" in str(err.value) and "llama-server.log" in str(err.value)
