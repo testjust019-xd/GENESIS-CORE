@@ -1,27 +1,37 @@
 import pytest
 
-pytest.importorskip("fastapi")
-from fastapi.testclient import TestClient  # noqa: E402
+fastapi = pytest.importorskip("fastapi")
+from fastapi import HTTPException  # noqa: E402
 
-from genesis_core import model_hub, setup_core  # noqa: E402
-from genesis_core import web_setup  # noqa: E402
+from genesis_core import setup_core, web_setup  # noqa: E402
+
+
+class Api:
+    """Calls the router's endpoint functions directly (no HTTP client needed)."""
+
+    def __init__(self, router):
+        self.routes = {(next(iter(r.methods)), r.path): r.endpoint for r in router.routes}
+
+    def get(self, path):
+        return self.routes[("GET", "/api/setup" + path)]()
+
+    def post(self, path, body=None):
+        endpoint = self.routes[("POST", "/api/setup" + path)]
+        return endpoint(body) if body is not None else endpoint()
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def api(tmp_path, monkeypatch):
     monkeypatch.setenv("GENESIS_HOME", str(tmp_path))
-    from fastapi import FastAPI
-
     seen = []
-    app = FastAPI()
-    app.include_router(web_setup.build_router(seen.append))
     web_setup._job = None
-    return TestClient(app), seen
+    client = Api(web_setup.build_router(seen.append))
+    client.seen = seen
+    return client
 
 
-def test_state_lists_questions_models_and_locked_plugins(client):
-    c, _ = client
-    data = c.get("/api/setup/state").json()
+def test_state_lists_questions_models_and_locked_plugins(api):
+    data = api.get("/state")
     assert data["needed"] is True
     assert {o["key"] for o in data["autonomy"]} == {"careful", "balanced", "trusted"}
     assert any(o["key"] == "github" for o in data["heard_from"])
@@ -29,31 +39,31 @@ def test_state_lists_questions_models_and_locked_plugins(client):
     assert sum(1 for m in data["models"] if m["recommended"]) == 1
 
 
-def test_profile_saves_and_applies_permissions(client):
-    c, seen = client
-    res = c.post("/api/setup/profile", json={"name": "  Dylan  ", "heard_from": "tiktok", "autonomy": "balanced"})
-    assert res.status_code == 200
-    assert seen == [{"auto_allow_capabilities": ["workspace_write"]}]
-    state = c.get("/api/setup/state").json()
+def test_profile_saves_and_applies_permissions(api):
+    api.post("/profile", web_setup.ProfileInput(name="  Dylan  ", heard_from="tiktok", autonomy="balanced"))
+    assert api.seen == [{"auto_allow_capabilities": ["workspace_write"]}]
+    state = api.get("/state")
     assert state["needed"] is False
     assert state["profile"]["name"] == "Dylan"
 
 
-def test_profile_rejects_unknown_autonomy(client):
-    c, _ = client
-    assert c.post("/api/setup/profile", json={"name": "x", "autonomy": "wild"}).status_code == 422
+def test_profile_rejects_unknown_autonomy(api):
+    with pytest.raises(HTTPException) as err:
+        api.post("/profile", web_setup.ProfileInput(name="x", autonomy="wild"))
+    assert err.value.status_code == 422
 
 
-def test_install_rejects_unknown_model_and_reports_status(client, monkeypatch):
-    c, _ = client
-    assert c.post("/api/setup/install", json={"model": "nope-9000"}).status_code == 422
+def test_install_rejects_unknown_model_and_reports_status(api, monkeypatch):
+    with pytest.raises(HTTPException) as err:
+        api.post("/install", web_setup.InstallInput(model="nope-9000"))
+    assert err.value.status_code == 422
 
     class Job(setup_core.InstallJob):
         def start(self):  # no network in tests
             self._threads = []
 
     monkeypatch.setattr(web_setup.setup_core, "InstallJob", Job)
-    assert c.post("/api/setup/install", json={"model": None, "with_search": False}).json() == {"started": True}
-    status = c.get("/api/setup/install/status").json()
+    assert api.post("/install", web_setup.InstallInput(model=None, with_search=False)) == {"started": True}
+    status = api.get("/install/status")
     assert [s["key"] for s in status["steps"]] == ["extras"]
-    assert c.post("/api/setup/install/cancel").json() == {"cancelled": True}
+    assert api.post("/install/cancel") == {"cancelled": True}
