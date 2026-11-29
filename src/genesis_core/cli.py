@@ -90,6 +90,14 @@ def build_parser() -> argparse.ArgumentParser:
     model_set.add_argument("provider", choices=["ollama", "llama_cpp", "lm_studio"])
     model_set.add_argument("name", help="model identifier reported by the provider")
     model_set.add_argument("--url", help="custom provider base URL")
+    explore = subparsers.add_parser("explore", help="Explorer: research trends and language while idle, review the inbox")
+    explore.add_argument("--once", action="store_true", help="research the next due topic now")
+    explore.add_argument("--inbox", action="store_true", help="list notes waiting for your review")
+    explore.add_argument("--approve", metavar="ID", help="approve a note into the Library")
+    explore.add_argument("--reject", metavar="ID", help="reject a note")
+    explore.add_argument("--audit", action="store_true", help="show what GENESIS did on its own")
+    explore.add_argument("--pause", action="store_true", help="pause background research")
+    explore.add_argument("--resume", action="store_true", help="resume background research")
     provision = subparsers.add_parser("provision", help="install or start every tool GENESIS uses")
     provision.add_argument("--check", action="store_true", help="only report what is missing")
     provision.add_argument("--no-searxng", action="store_true", help="skip the Docker-based search engine")
@@ -112,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
             mode="terminal" if getattr(args, "terminal", False) else "web" if getattr(args, "web", False) else None,
             ask=getattr(args, "ask", False),
         )
+    if args.command == "explore":
+        from genesis_core.explorer_cli import run_explore
+        return run_explore(args)
     if args.command == "provision":
         from genesis_core import provisioning
         steps = provisioning.provision_all(

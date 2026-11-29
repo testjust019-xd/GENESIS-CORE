@@ -173,3 +173,13 @@ The **Files** view browses GENESIS's workspace (read-only, confined to it, text 
 with a line-numbered viewer and an "Ask GENESIS" shortcut. When GENESIS asks to write a file, the
 approval card shows the exact diff (`POST /api/workspace/diff`) instead of raw arguments.
 Routes: `GET /api/workspace/tree`, `GET /api/workspace/file`, `POST /api/workspace/diff`.
+
+## Explorer (autonomy level 4)
+
+At the **Explorer** level GENESIS also researches, while idle, current trends and how people
+write (slang, abbreviations, in English and French). Rules: nothing runs unless the user picked
+Explorer; it waits for an idle period; budgets cap runs per day, results per run and the gap
+between runs (`genesis explore` shows them); every step is in the audit log (`--audit`). Findings
+are unverified notes in an inbox. Memory, skills and code are never changed automatically: an
+approved note (`--approve ID`) is added to the Library, a rejected one is dropped. `--pause` and
+`--resume` stop and restart background research. Studio and terminal views for the inbox come next.
