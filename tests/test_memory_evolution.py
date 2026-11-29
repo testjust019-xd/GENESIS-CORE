@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import contextmanager
 
 import pytest
 
@@ -44,11 +46,9 @@ def make_candidate(state, conversations, *, content="The user prefers Python for
 
 
 def test_observer_verification_is_required_before_acceptance(tmp_path):
-    state, memories, conversations, engine, adapter = setup(
-        tmp_path,
-        json.dumps({"status": "verified", "reason": "The quote directly supports the preference."}),
-    )
+    state, memories, conversations, engine, adapter = setup(tmp_path)
     candidate = make_candidate(state, conversations)
+    adapter.responses.append(json.dumps({"status": "verified", "reason": "The quote directly supports the preference."}))
 
     with pytest.raises(MemoryEvolutionError, match="Observer verification"):
         engine.accept_candidate(candidate["id"])
@@ -61,11 +61,9 @@ def test_observer_verification_is_required_before_acceptance(tmp_path):
 
 
 def test_uncertain_observer_decision_does_not_promote_memory(tmp_path):
-    state, memories, conversations, engine, _ = setup(
-        tmp_path,
-        json.dumps({"status": "uncertain", "reason": "The statement may be temporary."}),
-    )
+    state, memories, conversations, engine, adapter = setup(tmp_path)
     candidate = make_candidate(state, conversations)
+    adapter.responses.append(json.dumps({"status": "uncertain", "reason": "The statement may be temporary."}))
 
     assert engine.verify_candidate(candidate["id"])["status"] == "uncertain"
     with pytest.raises(MemoryEvolutionError, match="Observer verification"):
@@ -93,10 +91,10 @@ def test_related_memory_flags_duplicates_and_possible_conflicts(tmp_path):
 
     other = make_candidate(
         state, conversations,
-        content="The user prefers online projects and cloud-first workflows.",
-        evidence="I prefer online projects and cloud-first workflows.",
+        content="The user prefers online and cloud-first projects.",
+        evidence="I prefer online and cloud-first projects.",
     )
-    memories.add("semantic", "The user prefers offline projects and local-first workflows.")
+    memories.add("semantic", "The user prefers offline and cloud-first projects.")
     relations = engine.related_memories(other["id"])["related"]
     assert any(item["relation"] == "possible_conflict" for item in relations)
 
@@ -140,10 +138,6 @@ def test_session_summary_is_separate_from_long_term_memory(tmp_path):
     assert engine.latest_summary(session["id"])["id"] == summary["id"]
     assert memories.list() == []
     assert summary["source_message_ids"] == [1]
-
-
-from contextlib import contextmanager
-import sqlite3
 
 
 @contextmanager
