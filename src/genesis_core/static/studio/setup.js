@@ -147,7 +147,7 @@ async function startInstall() {
 
 function bar(s) {
   const pct = s.total ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
-  return h('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) },
+  return h('div', { class: 'pbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) },
     h('i', { style: `width:${s.status === 'running' && !s.total ? 8 : pct}%` }));
 }
 
