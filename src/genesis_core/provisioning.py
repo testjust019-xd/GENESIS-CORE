@@ -29,7 +29,9 @@ from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+# llama.cpp publishes a release per commit and uploads builds progressively, so the newest release can
+# still be missing the Linux build: look through the recent ones for the first that has our platform.
+LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 ALLOWED_DOWNLOAD_HOSTS = {
     "api.github.com", "github.com", "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
@@ -192,12 +194,21 @@ def install_engine(report: Report = print, progress: Callable[[int, int], None] 
             raise ProvisionError("pkg could not install llama-cpp. Run `pkg update` then `pkg install llama-cpp`.")
         return found
 
-    release = _fetch_json(LLAMA_RELEASES_API, opener)
-    asset = pick_engine_asset(release.get("assets", []))
+    payload = _fetch_json(LLAMA_RELEASES_API, opener)
+    releases = payload if isinstance(payload, list) else [payload]
+    release, asset = {}, None
+    for candidate in releases:
+        if not isinstance(candidate, dict) or candidate.get("draft"):
+            continue
+        asset = pick_engine_asset(candidate.get("assets", []))
+        if asset is not None:
+            release = candidate
+            break
     if asset is None:
         raise ProvisionError(
-            f"No prebuilt llama.cpp for {platform.system()} {platform.machine()}. "
-            "Build it from https://github.com/ggml-org/llama.cpp and set GENESIS_LLAMA_SERVER."
+            f"No prebuilt llama.cpp for {platform.system()} {platform.machine()} in the {len(releases)} most recent "
+            "releases. Install it yourself (https://github.com/ggml-org/llama.cpp, or `brew install llama.cpp`, "
+            "or Ollama) and set GENESIS_LLAMA_SERVER, or use Ollama instead."
         )
     destination = engines_dir() / str(release.get("tag_name", "latest"))
     destination.mkdir(parents=True, exist_ok=True)
