@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from genesis_core.adapters import ChatAdapter, ModelError, create_chat_adapter
+from genesis_core.agent_protocol import _decode_action, _partial_final_message
 from genesis_core.knowledge import KnowledgeStore
 from genesis_core.memory import MemoryStore
 from genesis_core.research import ResearchEngine
@@ -97,9 +98,6 @@ def build_default_tool_executor(store: StateStore) -> tuple[ToolExecutor, Approv
         build_core_registry(home / "workspace", research_engine=ResearchEngine(store, KnowledgeStore(store))), PermissionManager(permission_profile()), approvals
     )
     return executor, approvals
-
-
-from genesis_core.agent_protocol import _decode_action, _partial_final_message
 
 
 class AgentRuntime:
