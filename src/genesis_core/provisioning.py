@@ -24,7 +24,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -150,6 +150,31 @@ def pick_engine_asset(assets: list[dict], system: str | None = None, machine: st
     return candidates[0]
 
 
+def _link_target_inside(member, destination: Path) -> bool:
+    """True if a tar symlink/hardlink target stays within ``destination``.
+
+    The link target is resolved relative to the member's own directory (the way
+    the dynamic loader resolves a ``.so.N`` symlink) and checked lexically so it
+    never climbs above the extraction folder. No filesystem access: this must be
+    safe to evaluate before anything is written to disk.
+    """
+    linkname = member.linkname
+    if PurePath(linkname).is_absolute():
+        return False
+    link_dir = PurePath(member.name).parent
+    parts: list[str] = []
+    for part in (link_dir / linkname).parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return False  # climbs above the extraction root
+            parts.pop()
+        else:
+            parts.append(part)
+    return True
+
+
 def _safe_extract(archive: Path, destination: Path) -> None:
     destination = destination.resolve()
     if archive.name.endswith(".zip"):
@@ -164,12 +189,22 @@ def _safe_extract(archive: Path, destination: Path) -> None:
             safe = []
             for member in bundle.getmembers():
                 if member.issym() or member.islnk():
-                    continue  # links are skipped: they can point outside the folder
+                    # llama.cpp ships versioned shared libraries as symlinks
+                    # (e.g. libllama-common.so.1 -> libllama-common.so.1.0.0). Skipping
+                    # them leaves the loader unable to resolve the SONAME, so llama-server
+                    # dies with "cannot open shared object file" (exit 127). Keep links
+                    # whose target stays inside the extraction folder; abort on the rest.
+                    if _link_target_inside(member, destination):
+                        safe.append(member)
+                    else:
+                        raise ProvisionError("The engine archive contains an unsafe link; aborting.")
+                    continue
                 target = (destination / member.name).resolve()
                 if destination not in target.parents and target != destination:
                     raise ProvisionError("The engine archive contains an unsafe path; aborting.")
                 safe.append(member)
-            bundle.extractall(destination, members=safe)
+            extract_kwargs = {"filter": "data"} if sys.version_info >= (3, 12) else {}
+            bundle.extractall(destination, members=safe, **extract_kwargs)
 
 
 def find_installed_engine(directory: Path | None = None) -> str | None:

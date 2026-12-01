@@ -102,6 +102,72 @@ def test_install_engine_rejects_path_traversal():
         prov.install_engine(report=lambda _: None, opener=opener_for(release_for(archive), archive))
 
 
+def make_tar(entries, name="llama-b9999-bin-ubuntu-x64.tar.gz"):
+    """Build an in-memory .tar.gz. ``entries`` maps path -> bytes (regular file)
+    or path -> ("link", target) for a symlink."""
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
+        for path, data in entries.items():
+            if isinstance(data, tuple) and data and data[0] == "link":
+                info = tarfile.TarInfo(path)
+                info.type = tarfile.SYMTYPE
+                info.linkname = data[1]
+                info.mode = 0o777
+                bundle.addfile(info)
+            else:
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                info.mode = 0o755
+                bundle.addfile(info, io.BytesIO(data))
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def test_safe_extract_preserves_versioned_shared_library_symlinks(tmp_path):
+    # Reproduces the llama.cpp layout: a real .so.1.0.0 plus the .so.1 SONAME
+    # symlink that the dynamic loader needs. Skipping the symlink made
+    # llama-server fail with "cannot open shared object file" (exit 127).
+    archive = tmp_path / "engine.tar.gz"
+    archive.write_bytes(make_tar({
+        "bin/llama-server": b"ELF binary",
+        "bin/libllama-common.so.1.0.0": b"shared lib bytes",
+        "bin/libllama-common.so.1": ("link", "libllama-common.so.1.0.0"),
+    }))
+    dest = tmp_path / "out"
+    dest.mkdir()
+    prov._safe_extract(archive, dest)
+    link = dest / "bin" / "libllama-common.so.1"
+    assert link.is_symlink(), "versioned .so symlink must be preserved"
+    assert link.resolve().name == "libllama-common.so.1.0.0"
+    assert (dest / "bin" / "llama-server").read_bytes() == b"ELF binary"
+
+
+def test_safe_extract_rejects_symlinks_that_escape_the_folder(tmp_path):
+    archive = tmp_path / "evil.tar.gz"
+    archive.write_bytes(make_tar({
+        "bin/llama-server": b"b",
+        "bin/escape": ("link", "../../etc/passwd"),
+    }))
+    dest = tmp_path / "out"
+    dest.mkdir()
+    with pytest.raises(prov.ProvisionError, match="unsafe link"):
+        prov._safe_extract(archive, dest)
+
+
+def test_safe_extract_rejects_absolute_symlink_targets(tmp_path):
+    archive = tmp_path / "evil.tar.gz"
+    archive.write_bytes(make_tar({
+        "bin/llama-server": b"b",
+        "bin/abs": ("link", "/etc/passwd"),
+    }))
+    dest = tmp_path / "out"
+    dest.mkdir()
+    with pytest.raises(prov.ProvisionError, match="unsafe link"):
+        prov._safe_extract(archive, dest)
+
+
 def test_downloads_are_limited_to_allow_listed_https_hosts():
     for url in ("http://github.com/a", "https://evil.example/a.zip"):
         with pytest.raises(prov.ProvisionError):
