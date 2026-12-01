@@ -249,3 +249,49 @@ def test_mouse_wheel_scrolls_the_chat(env):
     wb.handle("wheeldown")
     wb.handle("wheeldown")
     assert wb.scroll == 0
+
+
+
+def test_settings_command_opens_terminal_settings(env):
+    wb, _ = make(env, [])
+    wb.run_command("/settings")
+    assert wb.modal["kind"] == "settings"
+    assert wb.modal["page"] == "home"
+    assert any("Models" in line for line, _ in wb.modal["lines"])
+
+
+def test_setting_alias_opens_settings(env):
+    wb, _ = make(env, [])
+    wb.run_command("/setting")
+    assert wb.modal["kind"] == "settings"
+
+
+def test_settings_can_save_agent_autonomy(env, tmp_path, monkeypatch):
+    from genesis_core.config import read_settings
+
+    monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "genesis-home"))
+    wb, _ = make(env, [])
+    wb.open_settings()
+    wb.handle("down")  # Agent behaviour
+    wb.handle("enter")
+    assert wb.modal["page"] == "agent"
+    wb.handle("down")  # Balanced
+    wb.handle("enter")
+    assert read_settings()["profile"]["autonomy"] == "balanced"
+
+
+def test_settings_can_select_installed_native_model(env, tmp_path, monkeypatch):
+    from genesis_core.config import read_settings
+    from genesis_core.model_hub import models_dir
+
+    monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "genesis-home"))
+    model_dir = models_dir()
+    model_dir.mkdir(parents=True)
+    model = model_dir / "tiny.gguf"
+    model.write_bytes(b"GGUF" + b"x" * 32)
+    wb, _ = make(env, [])
+    wb.open_settings()
+    wb.handle("enter")  # Models
+    wb.handle("enter")  # First installed model
+    assert read_settings()["native"]["file"] == "tiny.gguf"
+    assert wb.modal is None

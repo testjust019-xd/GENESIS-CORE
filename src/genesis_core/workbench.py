@@ -68,6 +68,8 @@ COMMANDS = (
     ("/new", "Start a new conversation"),
     ("/sessions", "Switch to an earlier conversation"),
     ("/files", "Focus the workspace files"),
+    ("/settings", "Open GENESIS settings"),
+    ("/setting", "Open GENESIS settings"),
     ("/quit", "Leave the workbench"),
 )
 MAX_PREVIEW_BYTES = 256 * 1024
@@ -192,29 +194,61 @@ class Workbench:
 
     # ------------------------------------------------------------- drawing
     def draw(self) -> None:
+        """Render the GENESIS terminal command center."""
         c = self.c
         height, width = c.size()
         c.clear()
-        if height < 12 or width < 40:
-            c.put(0, 0, "Please enlarge the terminal (40x12 minimum).", "warn")
+        if height < 14 or width < 52:
+            c.put(0, 1, "GENESIS CORE", "accent")
+            c.put(2, 1, "Terminal too small — enlarge to at least 52x14.", "warn")
+            c.put(4, 1, f"Current size: {width}x{height}", "dim")
             c.refresh()
             return
-        self.tick += 1
-        mood = self.current_mood()
-        glyph, label, style = self._mood_view(mood)
-        title = (self.store.get_session(self.session_id) or {}).get("title", "New conversation")
-        c.put(0, 1, "GENESIS", "accent")
-        c.put(0, 10, G["skip"] + " " + title[: max(8, width - 40)], "dim")
-        chip = f"{glyph} {label}   {self.model_label}"
-        c.put(0, max(0, width - len(chip) - 2), chip, style)
-        c.put(1, 0, "─" * (width - 1), "dim")
 
-        sidebar = 0 if width < 80 else min(30, width // 4)
-        narrow_files = width < 80 and self.focus == "files"
-        if sidebar or narrow_files:
-            self._draw_files(width if narrow_files else sidebar, height)
-        if not narrow_files:
-            self._draw_chat(sidebar + (1 if sidebar else 0), width, height)
+        self.tick += 1
+        glyph, label, style = self._mood_view(self.current_mood())
+        session = self.store.get_session(self.session_id) or {}
+        title = session.get("title", "New conversation")
+        sidebar = min(29, max(24, width // 5))
+        main_left = sidebar + 1
+        main_width = width - main_left
+
+        # Header / brand bar
+        c.put(0, 1, "◆ GENESIS", "accent")
+        c.put(0, 12, "CORE  /  COMMAND CENTER", "dim")
+        status = f"{glyph} {label.upper()}  ·  {self.model_label}"
+        c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
+        c.put(1, 1, f"SESSION  /  {title}"[: max(10, width - 3)], "title")
+        c.put(2, 0, "━" * (width - 1), "accent")
+
+        # Left navigation and workspace panel
+        c.put(4, 2, "WORKSPACE", "accent")
+        c.put(5, 2, "FILES & PROJECT", "dim")
+        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
+        c.put(7, 2, "▸ " + rel[: sidebar - 5], "title")
+        rows = max(1, height - 14)
+        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
+        if not self.entries:
+            c.put(9, 4, "No files yet", "dim")
+        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
+            item = self.entries[index]
+            label_file = ("▸ " if item.is_dir() else "· ") + item.name
+            c.put(9 + row, 2, label_file[: sidebar - 4].ljust(sidebar - 4)
+                  if index == self.selected and self.focus == "files" else label_file[:sidebar - 4],
+                  "sel" if index == self.selected and self.focus == "files" else "plain")
+        c.put(height - 5, 2, "TAB  switch panel", "dim")
+        c.put(height - 4, 2, "F5   refresh files", "dim")
+        for y in range(3, height - 2):
+            c.put(y, sidebar, "│", "dim")
+
+        # Main conversation header and content
+        c.put(4, main_left + 2, "CONVERSATION", "accent")
+        c.put(4, max(main_left + 16, width - 24), "LIVE  ·  PRIVATE", "dim")
+        c.put(5, main_left + 1, "─" * max(1, main_width - 3), "dim")
+        self._draw_chat(main_left + 2, width - 2, height)
+
+        # Composer and footer are visually separated from the transcript.
+        c.put(height - 5, main_left + 1, "─" * max(1, main_width - 3), "dim")
         self._draw_input(width, height)
         if self.modal:
             self._draw_modal(width, height)
@@ -235,27 +269,13 @@ class Workbench:
                 "stopped": (G["skip"], "stopped", "warn")}.get(mood, (G["dot"], "ready", "ok"))
 
     def _draw_files(self, panel: int, height: int) -> None:
-        c = self.c
-        active = self.focus == "files"
-        c.put(2, 1, "Workspace", "accent" if active else "title")
-        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
-        c.put(3, 1, rel[: panel - 2], "dim")
-        rows = height - 8
-        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
-        if not self.entries:
-            c.put(5, 1, "(empty)", "dim")
-        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
-            item = self.entries[index]
-            label = ("▸ " if item.is_dir() else "  ") + item.name
-            c.put(4 + row, 1, label[: panel - 2].ljust(panel - 2) if index == self.selected and active else label[: panel - 2],
-                  "sel" if index == self.selected and active else "plain")
-        for y in range(2, height - 4):
-            c.put(y, panel, "│", "dim")
+        """Legacy entry point retained for integrations; draw() owns the sidebar."""
+        return
 
     def _draw_chat(self, left: int, width: int, height: int) -> None:
         c = self.c
         area_w = width - left - 2
-        area_h = height - 7
+        area_h = height - 11
         with self.lock:
             lines = styled_lines(self.messages, area_w, self.live)
             if self.events:
@@ -277,50 +297,56 @@ class Workbench:
         self.scroll = min(max_scroll, max(0, self.scroll))
         end = len(lines) - self.scroll
         for offset, (text, style) in enumerate(lines[max(0, end - area_h):end]):
-            c.put(2 + offset, left, text[:area_w], style)
+            c.put(6 + offset, left, text[:area_w], style)
         if self.scroll:
-            c.put(2, width - 12, "↓ PgDn", "dim")
+            c.put(6, width - 12, "↓ PgDn", "dim")
 
     def _draw_empty(self, left: int, width: int, height: int) -> None:
         from genesis_core.app import draw_orb
 
         centre = left + (width - left) // 2
-        top = max(3, (height - 14) // 2)
+        top = max(6, (height - 15) // 2)
         draw_orb(self.c, top, centre, self.tick // 2, "idle" if not self.busy else "work")
-        lines = ["What are we working on?", "", "Ask a question, or describe a task.",
-                 "Type / for commands. Tab opens your files."]
-        for index, text in enumerate(lines):
-            self.c.put(top + 6 + index, max(left, centre - len(text) // 2), text, "title" if index == 0 else "dim")
+        lines = [
+            ("WELCOME TO GENESIS", "accent"),
+            ("What are we working on?", "title"),
+            ("Your local intelligence workspace", "dim"),
+            ("", "plain"),
+            ("Ask a question  ·  Plan a mission  ·  Build something", "dim"),
+            ("Type /help to explore commands", "dim"),
+        ]
+        for index, (text, style) in enumerate(lines):
+            self.c.put(top + 6 + index, max(left, centre - len(text) // 2), text, style)
 
     def _draw_input(self, width: int, height: int) -> None:
         c = self.c
-        c.put(height - 4, 0, "─" * (width - 1), "dim")
         if self.toast_text and self.clock() < self.toast_until:
-            c.put(height - 5, max(0, width - len(self.toast_text) - 3), " " + self.toast_text + " ", "warn")
+            c.put(height - 6, max(1, width - len(self.toast_text) - 4), " " + self.toast_text + " ", "warn")
         lines = (self.draft + " ").split("\n")
         show = lines[-2:]
-        row = height - 3
+        row = height - 4
         focus = self.focus == "input" and not self.modal
         before = self.draft[: self.cursor]
         cursor_line = before.count("\n")
         cursor_col = len(before) - (before.rfind("\n") + 1)
         offset = max(0, len(lines) - 2)
+        c.put(height - 3, 2, "✦ MESSAGE", "accent")
+        c.put(height - 3, max(2, width - 19), "ENTER  SEND", "dim")
         for index, text in enumerate(show):
-            prefix = f"{G['arrow']} " if index + offset == 0 else "  "
-            c.put(row + index, 1, prefix + text.rstrip("\n")[: width - 4], "plain")
+            prefix = "› " if index + offset == 0 else "  "
+            c.put(row + index, 2, prefix + text.rstrip("\n")[: width - 6], "plain")
             if focus and index + offset == cursor_line and (self.tick // 5) % 2 == 0:
-                c.put(row + index, 3 + min(cursor_col, width - 6),
+                c.put(row + index, 4 + min(cursor_col, width - 8),
                       (text + " ")[cursor_col] if cursor_col < len(text) + 1 else " ", "sel")
         if self.draft.startswith("/") and "\n" not in self.draft and focus:
             matches = self._slash_matches()
             for index, (name, desc) in enumerate(matches):
                 text = f" {name:<10} {desc}"
-                c.put(height - 5 - len(matches) + index, 1, text[: width - 3].ljust(min(width - 3, 50)),
+                c.put(height - 6 - len(matches) + index, 2, text[: width - 5].ljust(min(width - 5, 54)),
                       "sel" if index == self.slash_index % max(1, len(matches)) else "plain")
-        status = f"{G['dot']} {self.autonomy}   {self.root}"
-        hint = "Esc stop · Tab files · / commands · F1 help · F10 exit" if self.busy else \
-            "Enter send · \\ new line · Tab files · / commands · F1 help · F10 exit"
-        c.put(height - 1, 1, status[: max(0, width - 4)], "dim")
+        status = f"● {self.autonomy.upper()}   {self.model_label if hasattr(self, 'model_label') else self.root.name}"
+        hint = "ESC stop · TAB files · F1 help · F10 exit" if self.busy else "TAB files · / commands · F1 help · F10 exit"
+        c.put(height - 1, 2, status[: max(0, width - 4)], "dim")
         if len(status) + len(hint) + 6 < width:
             c.put(height - 1, width - len(hint) - 2, hint, "dim")
 
@@ -342,7 +368,20 @@ class Workbench:
         for y in range(1, box_h - 1):
             c.put(top + y, left, "│", "accent")
             c.put(top + y, left + box_w - 1, "│", "accent")
-        lines: list[tuple[str, str]] = modal.get("lines", [])
+        if modal.get("kind") == "model_download":
+            from genesis_core.model_hub import format_size
+            total, done = modal.get("total", 0), modal.get("done", 0)
+            bar_w = max(8, box_w - 18)
+            ratio = min(1.0, done / total) if total else 0.0
+            filled = int(bar_w * ratio)
+            bar = "█" * filled + "░" * (bar_w - filled)
+            lines = [(modal.get("status", "Downloading…"), "title"),
+                     ("", "plain"), (f"[{bar}] {ratio * 100:5.1f}%", "accent"),
+                     (f"{format_size(done)} / {format_size(total)}", "dim")]
+            if modal.get("error"):
+                lines += [(modal["error"][:box_w - 5], "warn")]
+        else:
+            lines: list[tuple[str, str]] = modal.get("lines", [])
         body_h = box_h - 5
         scroll = max(0, min(modal.get("scroll", 0), max(0, len(lines) - body_h)))
         modal["scroll"] = scroll
@@ -360,6 +399,116 @@ class Workbench:
         lines = [(f"{key:<16}{what}", "plain") for key, what in keys] + [("", "plain")]
         lines += [(f"{name:<12}{desc}", "plain") for name, desc in COMMANDS]
         self.modal = {"kind": "help", "title": "Keys and commands", "lines": lines, "hint": "Esc close"}
+
+    def open_settings(self) -> None:
+        """Open the persistent terminal settings centre."""
+        self.modal = {"kind": "settings", "page": "home", "selected": 0,
+                      "hint": "↑↓ navigate · Enter open · Esc close"}
+        self._refresh_settings_modal()
+
+    def _refresh_settings_modal(self) -> None:
+        modal = self.modal
+        if not modal or modal.get("kind") != "settings":
+            return
+        from genesis_core import model_hub
+        from genesis_core.config import get_search_settings, read_settings
+        page = modal.get("page", "home")
+        selected = modal.get("selected", 0)
+        if page == "home":
+            items = [
+                ("models", "Models", "Install, select and remove local GGUF models"),
+                ("agent", "Agent behaviour", "Autonomy and approval preferences"),
+                ("research", "Research provider", "Offline, SearXNG or Brave search"),
+                ("system", "System information", "Workspace, config and runtime paths"),
+            ]
+            modal["title"] = "GENESIS SETTINGS"
+            modal["hint"] = "↑↓ navigate · Enter open · Esc close"
+            modal["lines"] = [(("› " if i == selected else "  ") + name, "sel" if i == selected else "title")
+                              for i, (_, name, _) in enumerate(items)]
+            modal["lines"] += [("", "plain"), (items[selected][2] if items else "", "dim")]
+            modal["items"] = items
+        elif page == "models":
+            installed = model_hub.installed_models()
+            saved = read_settings()
+            native_file = (saved.get("native") or {}).get("file")
+            items = [("installed", path) for path in installed] + [("catalog", model) for model in model_hub.CATALOG]
+            lines = [("INSTALLED MODELS", "accent")]
+            if installed:
+                for path in installed:
+                    active = "  · PRIMARY" if path.name == native_file else ""
+                    lines.append((f"{'› ' if len(lines)-1 == selected else '  '}{path.name}{active}", "sel" if len(lines)-1 == selected else "plain"))
+            else:
+                lines.append(("  No downloaded GGUF models yet", "dim"))
+            lines += [("", "plain"), ("MODEL CATALOGUE  ·  Hugging Face", "accent")]
+            catalog_offset = len(lines)
+            for model in model_hub.CATALOG:
+                idx = len(items) - len(model_hub.CATALOG) + (len(lines) - catalog_offset)
+                lines.append((f"{'› ' if idx == selected else '  '}↓ {model.title}  ·  {model_hub.format_size(model.size_gb * model_hub.GB)}", "sel" if idx == selected else "plain"))
+            modal["title"] = "MODEL MANAGER"
+            modal["hint"] = "↑↓ choose · Enter select/download · D remove · Esc back"
+            modal["lines"] = lines
+            modal["items"] = items
+        elif page == "agent":
+            from genesis_core.setup_core import AUTONOMY
+            current = (read_settings().get("profile") or {}).get("autonomy", "careful")
+            items = [(key, label, description) for key, label, description in AUTONOMY]
+            modal["title"] = "AGENT BEHAVIOUR"
+            modal["hint"] = "↑↓ choose · Enter save · Esc back"
+            modal["lines"] = [(f"{'› ' if i == selected else '  '}{label}{'  · CURRENT' if key == current else ''}", "sel" if i == selected else "plain")
+                              for i, (key, label, _) in enumerate(items)]
+            modal["lines"] += [("", "plain"), (items[selected][2] if items else "", "dim")]
+            modal["items"] = items
+        elif page == "research":
+            from genesis_core.config import get_search_settings
+            current = get_search_settings()["provider"]
+            items = [("offline", "Offline only"), ("searxng", "SearXNG"), ("brave", "Brave Search")]
+            modal["title"] = "RESEARCH PROVIDER"
+            modal["hint"] = "↑↓ choose · Enter save · Esc back"
+            modal["lines"] = [(f"{'› ' if i == selected else '  '}{label}{'  · CURRENT' if key == current else ''}", "sel" if i == selected else "plain")
+                              for i, (key, label) in enumerate(items)]
+            modal["lines"] += [("", "plain"), ("SearXNG URL is retained from the existing configuration.", "dim")]
+            modal["items"] = items
+        elif page == "system":
+            from genesis_core.config import settings_path
+            from genesis_core.model_hub import models_dir
+            modal["title"] = "SYSTEM INFORMATION"
+            modal["hint"] = "Esc back"
+            modal["lines"] = [
+                ("WORKSPACE", "accent"), (str(self.root), "plain"), ("", "plain"),
+                ("SETTINGS", "accent"), (str(settings_path()), "plain"), ("", "plain"),
+                ("MODEL STORAGE", "accent"), (str(models_dir()), "plain"),
+                ("", "plain"), ("Changes to the active model may require a restart.", "dim"),
+            ]
+            modal["items"] = []
+
+    def _start_model_download(self, model: Any) -> None:
+        from genesis_core import model_hub
+
+        cancel = threading.Event()
+        modal = {"kind": "model_download", "title": "DOWNLOADING MODEL", "model": model,
+                 "done": 0, "total": 0, "status": "Downloading…", "error": "", "cancel": cancel,
+                 "hint": "Esc cancel · partial download can be resumed"}
+        self.modal = modal
+
+        class DownloadCancelled(Exception):
+            pass
+
+        def worker() -> None:
+            try:
+                def progress(done: int, total: int) -> None:
+                    if cancel.is_set():
+                        raise DownloadCancelled()
+                    modal["done"], modal["total"] = done, total
+                path = model_hub.download(model, progress=progress)
+                modal["status"] = f"Installed: {path.name}"
+            except DownloadCancelled:
+                modal["status"] = "Cancelled · partial file kept for resume"
+            except Exception as exc:
+                modal["error"] = str(exc)
+                modal["status"] = "Download failed"
+            modal["finished"] = True
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def open_viewer(self, path: Path) -> None:
         try:
@@ -542,6 +691,8 @@ class Workbench:
             self.open_sessions()
         elif name == "/files":
             self.focus = "files"
+        elif name in {"/settings", "/setting"}:
+            self.open_settings()
         elif name in {"/quit", "/exit"}:
             self.quit = True
         else:
@@ -671,6 +822,109 @@ class Workbench:
         modal = self.modal or {}
         kind = modal.get("kind")
         page = max(3, self.c.size()[0] - 12)
+        if kind == "settings":
+            page_name = modal.get("page", "home")
+            if key in {"esc", "q", "ctrl-c"}:
+                if page_name == "home":
+                    self.modal = None
+                else:
+                    modal["page"], modal["selected"] = "home", 0
+                    self._refresh_settings_modal()
+                return
+            if key in {"up", "k"}:
+                modal["selected"] = max(0, modal.get("selected", 0) - 1)
+                self._refresh_settings_modal()
+                return
+            if key in {"down", "j"}:
+                modal["selected"] = min(max(0, len(modal.get("items", [])) - 1), modal.get("selected", 0) + 1)
+                self._refresh_settings_modal()
+                return
+            if key == "enter":
+                items = modal.get("items", [])
+                selected = modal.get("selected", 0)
+                if page_name == "home" and items:
+                    modal["page"], modal["selected"] = items[selected][0], 0
+                    self._refresh_settings_modal()
+                elif page_name == "models" and items:
+                    kind_name, value = items[selected]
+                    if kind_name == "installed":
+                        from genesis_core.config import read_settings, write_settings
+                        settings = read_settings()
+                        settings.pop("model", None)
+                        settings["native"] = {"file": value.name}
+                        write_settings(settings)
+                        self.toast(f"Primary model set: {value.name} · restart to apply")
+                        self.modal = None
+                    else:
+                        self._start_model_download(value)
+                elif page_name == "agent" and items:
+                    from genesis_core.config import read_settings, write_settings
+                    settings = read_settings()
+                    profile = dict(settings.get("profile") or {})
+                    profile["autonomy"] = items[selected][0]
+                    settings["profile"] = profile
+                    write_settings(settings)
+                    self.toast(f"Autonomy saved: {items[selected][1]}")
+                    self._refresh_settings_modal()
+                elif page_name == "research" and items:
+                    from genesis_core.config import get_search_settings, set_search_settings
+                    key_name = items[selected][0]
+                    set_search_settings(key_name, get_search_settings()["searxng_url"])
+                    self.toast(f"Research provider saved: {items[selected][1]}")
+                    self._refresh_settings_modal()
+                return
+            if page_name == "models" and key.lower() == "d":
+                items = modal.get("items", [])
+                selected = modal.get("selected", 0)
+                if items and items[selected][0] == "installed":
+                    from genesis_core.config import read_settings
+                    active = (read_settings().get("native") or {}).get("file")
+                    path = items[selected][1]
+                    if path.name == active:
+                        self.toast("Select another primary model before removing this one")
+                    else:
+                        self.modal = {"kind": "settings_delete", "path": path,
+                                      "title": "REMOVE MODEL?", "lines": [
+                                          (path.name, "title"), ("This permanently deletes the local file.", "warn"),
+                                          ("Press Y to confirm or Esc to cancel.", "dim")],
+                                      "hint": "Y confirm · Esc cancel"}
+                return
+            if key in {"pgup", "home"}:
+                modal["selected"] = 0
+                self._refresh_settings_modal()
+            return
+        if kind == "model_download":
+            if key == "esc":
+                if modal.get("finished"):
+                    self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                    self._refresh_settings_modal()
+                else:
+                    modal["cancel"].set()
+                    modal["status"] = "Cancelling…"
+                return
+            if key == "enter" and modal.get("finished"):
+                self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                self._refresh_settings_modal()
+            return
+        if kind == "settings_delete":
+            if key.lower() == "y":
+                from genesis_core.config import read_settings, write_settings
+                path = modal["path"]
+                try:
+                    path.unlink()
+                    settings = read_settings()
+                    if (settings.get("native") or {}).get("file") == path.name:
+                        settings.pop("native", None)
+                        write_settings(settings)
+                    self.toast(f"Removed {path.name}")
+                except OSError as exc:
+                    self.toast(f"Could not remove model: {exc}")
+                self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                self._refresh_settings_modal()
+            elif key in {"esc", "n", "N", "q"}:
+                self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                self._refresh_settings_modal()
+            return
         if kind == "approval":
             if key in {"y", "Y", "enter"}:
                 self._approval_result = True
