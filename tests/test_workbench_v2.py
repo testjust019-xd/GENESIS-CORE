@@ -308,7 +308,7 @@ def test_v3_dashboard_renders_live_workspace_overview(env):
 
 
 def test_v3_number_navigation_opens_models_and_settings(env):
-    wb, canvas = make(env, ["f6", "esc", "f7", "esc", "f10"])
+    wb, canvas = make(env, ["f6", "esc", "esc", "f7", "esc", "f10"])
     run(wb)
     assert canvas.seen("MODEL MANAGER")
     assert canvas.seen("GENESIS SETTINGS")
