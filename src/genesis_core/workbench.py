@@ -368,7 +368,20 @@ class Workbench:
         for y in range(1, box_h - 1):
             c.put(top + y, left, "│", "accent")
             c.put(top + y, left + box_w - 1, "│", "accent")
-        lines: list[tuple[str, str]] = modal.get("lines", [])
+        if modal.get("kind") == "model_download":
+            from genesis_core.model_hub import format_size
+            total, done = modal.get("total", 0), modal.get("done", 0)
+            bar_w = max(8, box_w - 18)
+            ratio = min(1.0, done / total) if total else 0.0
+            filled = int(bar_w * ratio)
+            bar = "█" * filled + "░" * (bar_w - filled)
+            lines = [(modal.get("status", "Downloading…"), "title"),
+                     ("", "plain"), (f"[{bar}] {ratio * 100:5.1f}%", "accent"),
+                     (f"{format_size(done)} / {format_size(total)}", "dim")]
+            if modal.get("error"):
+                lines += [(modal["error"][:box_w - 5], "warn")]
+        else:
+            lines: list[tuple[str, str]] = modal.get("lines", [])
         body_h = box_h - 5
         scroll = max(0, min(modal.get("scroll", 0), max(0, len(lines) - body_h)))
         modal["scroll"] = scroll
@@ -809,6 +822,109 @@ class Workbench:
         modal = self.modal or {}
         kind = modal.get("kind")
         page = max(3, self.c.size()[0] - 12)
+        if kind == "settings":
+            page_name = modal.get("page", "home")
+            if key in {"esc", "q", "ctrl-c"}:
+                if page_name == "home":
+                    self.modal = None
+                else:
+                    modal["page"], modal["selected"] = "home", 0
+                    self._refresh_settings_modal()
+                return
+            if key in {"up", "k"}:
+                modal["selected"] = max(0, modal.get("selected", 0) - 1)
+                self._refresh_settings_modal()
+                return
+            if key in {"down", "j"}:
+                modal["selected"] = min(max(0, len(modal.get("items", [])) - 1), modal.get("selected", 0) + 1)
+                self._refresh_settings_modal()
+                return
+            if key == "enter":
+                items = modal.get("items", [])
+                selected = modal.get("selected", 0)
+                if page_name == "home" and items:
+                    modal["page"], modal["selected"] = items[selected][0], 0
+                    self._refresh_settings_modal()
+                elif page_name == "models" and items:
+                    kind_name, value = items[selected]
+                    if kind_name == "installed":
+                        from genesis_core.config import read_settings, write_settings
+                        settings = read_settings()
+                        settings.pop("model", None)
+                        settings["native"] = {"file": value.name}
+                        write_settings(settings)
+                        self.toast(f"Primary model set: {value.name} · restart to apply")
+                        self.modal = None
+                    else:
+                        self._start_model_download(value)
+                elif page_name == "agent" and items:
+                    from genesis_core.config import read_settings, write_settings
+                    settings = read_settings()
+                    profile = dict(settings.get("profile") or {})
+                    profile["autonomy"] = items[selected][0]
+                    settings["profile"] = profile
+                    write_settings(settings)
+                    self.toast(f"Autonomy saved: {items[selected][1]}")
+                    self._refresh_settings_modal()
+                elif page_name == "research" and items:
+                    from genesis_core.config import get_search_settings, set_search_settings
+                    key_name = items[selected][0]
+                    set_search_settings(key_name, get_search_settings()["searxng_url"])
+                    self.toast(f"Research provider saved: {items[selected][1]}")
+                    self._refresh_settings_modal()
+                return
+            if page_name == "models" and key.lower() == "d":
+                items = modal.get("items", [])
+                selected = modal.get("selected", 0)
+                if items and items[selected][0] == "installed":
+                    from genesis_core.config import read_settings
+                    active = (read_settings().get("native") or {}).get("file")
+                    path = items[selected][1]
+                    if path.name == active:
+                        self.toast("Select another primary model before removing this one")
+                    else:
+                        self.modal = {"kind": "settings_delete", "path": path,
+                                      "title": "REMOVE MODEL?", "lines": [
+                                          (path.name, "title"), ("This permanently deletes the local file.", "warn"),
+                                          ("Press Y to confirm or Esc to cancel.", "dim")],
+                                      "hint": "Y confirm · Esc cancel"}
+                return
+            if key in {"pgup", "home"}:
+                modal["selected"] = 0
+                self._refresh_settings_modal()
+            return
+        if kind == "model_download":
+            if key == "esc":
+                if modal.get("finished"):
+                    self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                    self._refresh_settings_modal()
+                else:
+                    modal["cancel"].set()
+                    modal["status"] = "Cancelling…"
+                return
+            if key == "enter" and modal.get("finished"):
+                self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                self._refresh_settings_modal()
+            return
+        if kind == "settings_delete":
+            if key.lower() == "y":
+                from genesis_core.config import read_settings, write_settings
+                path = modal["path"]
+                try:
+                    path.unlink()
+                    settings = read_settings()
+                    if (settings.get("native") or {}).get("file") == path.name:
+                        settings.pop("native", None)
+                        write_settings(settings)
+                    self.toast(f"Removed {path.name}")
+                except OSError as exc:
+                    self.toast(f"Could not remove model: {exc}")
+                self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                self._refresh_settings_modal()
+            elif key in {"esc", "n", "N", "q"}:
+                self.modal = {"kind": "settings", "page": "models", "selected": 0}
+                self._refresh_settings_modal()
+            return
         if kind == "approval":
             if key in {"y", "Y", "enter"}:
                 self._approval_result = True
