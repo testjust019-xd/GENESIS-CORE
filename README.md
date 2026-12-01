@@ -219,6 +219,8 @@ CI uses mock providers. For real hardware and inference checks, follow the [real
 
 ## 📚 Documentation
 
+Browse the complete, categorized [documentation index](docs/README.md).
+
 | Guide | Description |
 | --- | --- |
 | [Installation](docs/INSTALLATION.md) | Install, configure, update and troubleshoot |
@@ -245,6 +247,8 @@ GENESIS documentation starts with four README editions:
 Translations are maintained alongside the English edition. Technical command names and file paths remain unchanged.
 
 ## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, validation and pull request guidelines.
 
 Issues and pull requests are welcome. For substantial changes, describe the expected behavior, constraints and tests. Preserve the local-first approach, keep optional services optional, and document new permissions or network access.
 
