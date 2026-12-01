@@ -273,7 +273,7 @@ class Workbench:
     def _draw_chat(self, left: int, width: int, height: int) -> None:
         c = self.c
         area_w = width - left - 2
-        area_h = height - 7
+        area_h = height - 11
         with self.lock:
             lines = styled_lines(self.messages, area_w, self.live)
             if self.events:
@@ -295,9 +295,9 @@ class Workbench:
         self.scroll = min(max_scroll, max(0, self.scroll))
         end = len(lines) - self.scroll
         for offset, (text, style) in enumerate(lines[max(0, end - area_h):end]):
-            c.put(2 + offset, left, text[:area_w], style)
+            c.put(6 + offset, left, text[:area_w], style)
         if self.scroll:
-            c.put(2, width - 12, "↓ PgDn", "dim")
+            c.put(6, width - 12, "↓ PgDn", "dim")
 
     def _draw_empty(self, left: int, width: int, height: int) -> None:
         from genesis_core.app import draw_orb
