@@ -250,7 +250,7 @@ class Workbench:
                   "sel" if active else "plain")
         c.put(height - 5, 2, "TAB  switch focus", "dim")
         c.put(height - 4, 2, "F5   refresh files", "dim")
-        c.put(height - 2, 2, "Y    copy latest reply", "dim")
+        c.put(height - 2, 2, "Ctrl+Y  copy latest reply", "dim")
         c.put(height - 3, 2, "F2-F7 navigate", "dim")
         for y in range(4, height - 2):
             c.put(y, sidebar, "│", "dim")
@@ -825,7 +825,7 @@ class Workbench:
                 self.quit = True
         elif key == "f1":
             self.open_help()
-        elif key.lower() == "y" and self.view == "chat":
+        elif key == "ctrl-y" and self.view == "chat":
             self.copy_latest_reply()
         elif key in {"f2", "f3", "f4", "f6", "f7"}:
             if key == "f2":
