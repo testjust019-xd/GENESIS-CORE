@@ -10,6 +10,8 @@ try:
 except ImportError:  # pragma: no cover - Windows without a curses provider
     curses = None  # type: ignore[assignment]
 import textwrap
+import base64
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -248,6 +250,7 @@ class Workbench:
                   "sel" if active else "plain")
         c.put(height - 5, 2, "TAB  switch focus", "dim")
         c.put(height - 4, 2, "F5   refresh files", "dim")
+        c.put(height - 2, 2, "Y    copy latest reply", "dim")
         c.put(height - 3, 2, "F2-F7 navigate", "dim")
         for y in range(4, height - 2):
             c.put(y, sidebar, "│", "dim")
@@ -822,6 +825,8 @@ class Workbench:
                 self.quit = True
         elif key == "f1":
             self.open_help()
+        elif key.lower() == "y" and self.view == "chat":
+            self.copy_latest_reply()
         elif key in {"f2", "f3", "f4", "f6", "f7"}:
             if key == "f2":
                 self.view, self.focus = "dashboard", "input"
@@ -871,6 +876,25 @@ class Workbench:
             self._handle_files(key)
         else:
             self._handle_input(key)
+
+    def copy_latest_reply(self) -> None:
+        """Copy the latest assistant response through terminal OSC 52 clipboard support."""
+        content = next(
+            (str(message.get("content", "")) for message in reversed(self.messages)
+             if str(message.get("role", "")).lower() == "assistant"),
+            "",
+        )
+        if not content:
+            self.toast("No GENESIS response to copy")
+            return
+        # Keep OSC 52 within conservative terminal clipboard limits.
+        payload = content.encode("utf-8")[:100_000]
+        encoded = base64.b64encode(payload).decode("ascii")
+        try:
+            os.write(1, ("\\x1b]52;c;" + encoded + "\\x07").encode("ascii"))
+            self.toast("Reply sent to terminal clipboard · Ctrl+Shift+V to paste")
+        except OSError:
+            self.toast("Clipboard unavailable · use terminal text selection")
 
     def _handle_files(self, key: str) -> None:
         if key in {"up", "k"}:
