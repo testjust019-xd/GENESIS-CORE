@@ -204,7 +204,7 @@ class Workbench:
         c.clear()
         if height < 24 or width < 60:
             c.put(0, 1, "◆ GENESIS CORE", "accent")
-            c.put(2, 1, "Terminal too small — use at least 60x24 for the V3 workspace.", "warn")
+            c.put(2, 1, "Terminal too small — enlarge to at least 60x24 for the V3 workspace.", "warn")
             c.put(4, 1, f"Current size: {width}x{height}", "dim")
             c.put(6, 1, "You can still use the classic chat with a larger terminal.", "dim")
             c.refresh()
