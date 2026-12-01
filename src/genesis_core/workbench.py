@@ -68,6 +68,9 @@ COMMANDS = (
     ("/new", "Start a new conversation"),
     ("/sessions", "Switch to an earlier conversation"),
     ("/files", "Focus the workspace files"),
+    ("/dashboard", "Open the live dashboard"),
+    ("/chat", "Return to the conversation"),
+    ("/models", "Open the model manager"),
     ("/settings", "Open GENESIS settings"),
     ("/setting", "Open GENESIS settings"),
     ("/quit", "Leave the workbench"),
@@ -157,6 +160,7 @@ class Workbench:
         self.history: list[str] = []
         self.history_index: int | None = None
         self.focus = "input"
+        self.view = "chat"
         self.relative = Path(".")
         self.entries = _safe_entries(self.root, self.relative)
         self.selected = 0
@@ -194,14 +198,15 @@ class Workbench:
 
     # ------------------------------------------------------------- drawing
     def draw(self) -> None:
-        """Render the GENESIS terminal command center."""
+        """Render the GENESIS terminal command center and its navigation."""
         c = self.c
         height, width = c.size()
         c.clear()
-        if height < 14 or width < 52:
-            c.put(0, 1, "GENESIS CORE", "accent")
-            c.put(2, 1, "Terminal too small — enlarge to at least 52x14.", "warn")
+        if height < 16 or width < 60:
+            c.put(0, 1, "◆ GENESIS CORE", "accent")
+            c.put(2, 1, "Terminal too small — use at least 60x16 for the V3 workspace.", "warn")
             c.put(4, 1, f"Current size: {width}x{height}", "dim")
+            c.put(6, 1, "You can still use the classic chat with a larger terminal.", "dim")
             c.refresh()
             return
 
@@ -213,46 +218,107 @@ class Workbench:
         main_left = sidebar + 1
         main_width = width - main_left
 
-        # Header / brand bar
         c.put(0, 1, "◆ GENESIS", "accent")
-        c.put(0, 12, "CORE  /  COMMAND CENTER", "dim")
+        c.put(0, 12, "CORE  /  TERMINAL WORKSPACE", "dim")
         status = f"{glyph} {label.upper()}  ·  {self.model_label}"
         c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
-        c.put(1, 1, f"SESSION  /  {title}"[: max(10, width - 3)], "title")
-        c.put(2, 0, "━" * (width - 1), "accent")
+        c.put(1, 1, f"PROJECT  /  {self.root.name}    SESSION  /  {title}"[:width - 3], "title")
+        tabs = [("1", "OVERVIEW", "dashboard"), ("2", "CHAT", "chat"),
+                ("3", "FILES", "files"), ("4", "MODELS", "models"), ("5", "SETTINGS", "settings")]
+        x = 2
+        for key, name, view in tabs:
+            active = self.view == view
+            label_text = f"[{key} {name}]" if active else f" {key} {name} "
+            c.put(2, x, label_text, "accent" if active else "dim")
+            x += len(label_text) + 2
+        c.put(3, 0, "━" * (width - 1), "accent")
 
-        # Left navigation and workspace panel
-        c.put(4, 2, "WORKSPACE", "accent")
-        c.put(5, 2, "FILES & PROJECT", "dim")
+        c.put(5, 2, "PROJECT FILES", "accent")
         rel = "/" if str(self.relative) == "." else f"/{self.relative}"
-        c.put(7, 2, "▸ " + rel[: sidebar - 5], "title")
-        rows = max(1, height - 14)
+        c.put(6, 2, "▸ " + rel[:sidebar - 5], "title")
+        rows = max(1, height - 15)
         start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
         if not self.entries:
-            c.put(9, 4, "No files yet", "dim")
+            c.put(8, 4, "No files yet", "dim")
         for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
             item = self.entries[index]
             label_file = ("▸ " if item.is_dir() else "· ") + item.name
-            c.put(9 + row, 2, label_file[: sidebar - 4].ljust(sidebar - 4)
-                  if index == self.selected and self.focus == "files" else label_file[:sidebar - 4],
-                  "sel" if index == self.selected and self.focus == "files" else "plain")
-        c.put(height - 5, 2, "TAB  switch panel", "dim")
+            active = index == self.selected and (self.focus == "files" or self.view == "files")
+            c.put(8 + row, 2, label_file[:sidebar - 4].ljust(sidebar - 4) if active else label_file[:sidebar - 4],
+                  "sel" if active else "plain")
+        c.put(height - 5, 2, "TAB  switch focus", "dim")
         c.put(height - 4, 2, "F5   refresh files", "dim")
-        for y in range(3, height - 2):
+        c.put(height - 3, 2, "1-5  navigate", "dim")
+        for y in range(4, height - 2):
             c.put(y, sidebar, "│", "dim")
 
-        # Main conversation header and content
-        c.put(4, main_left + 2, "CONVERSATION", "accent")
-        c.put(4, max(main_left + 16, width - 24), "LIVE  ·  PRIVATE", "dim")
-        c.put(5, main_left + 1, "─" * max(1, main_width - 3), "dim")
-        self._draw_chat(main_left + 2, width - 2, height)
+        if self.view == "dashboard":
+            self._draw_dashboard(main_left + 2, width - 2, height)
+        else:
+            c.put(5, main_left + 2, "CONVERSATION" if self.view != "files" else "WORKSPACE BROWSER", "accent")
+            c.put(5, max(main_left + 18, width - 24), "LIVE  ·  LOCAL-FIRST", "dim")
+            c.put(6, main_left + 1, "─" * max(1, main_width - 3), "dim")
+            self._draw_chat(main_left + 2, width - 2, height)
 
-        # Composer and footer are visually separated from the transcript.
         c.put(height - 5, main_left + 1, "─" * max(1, main_width - 3), "dim")
-        self._draw_input(width, height)
+        if self.view == "chat" or self.view == "files":
+            self._draw_input(width, height)
+        else:
+            footer = "1 overview · 2 chat · 3 files · 4 models · 5 settings · F10 exit"
+            c.put(height - 2, main_left + 2, footer[:main_width - 4], "dim")
+            c.put(height - 1, main_left + 2, f"{self.autonomy.upper()}  ·  {self.model_label}", "dim")
         if self.modal:
             self._draw_modal(width, height)
         c.refresh()
+
+    def _draw_dashboard(self, left: int, right: int, height: int) -> None:
+        """Compact live overview built only from state already held by the workbench."""
+        c = self.c
+        width = max(24, right - left)
+        c.put(5, left, "MISSION CONTROL", "accent")
+        c.put(6, left, "A live snapshot of your GENESIS workspace", "dim")
+
+        message_count = len([m for m in self.messages if m.get("role") != "system"])
+        file_count = len(self.entries)
+        tool_count = len(self.events)
+        cards = [
+            ("AGENT", "RUNNING" if self.busy else "READY", self.model_label),
+            ("CONVERSATION", str(message_count), "messages in this session"),
+            ("WORKSPACE", str(file_count), "items in current folder"),
+            ("TOOLS", str(tool_count), "recent tool events"),
+        ]
+        gap = 2
+        card_w = max(12, (width - gap * 3) // 4)
+        y = 9
+        for index, (heading, value, detail) in enumerate(cards):
+            x = left + index * (card_w + gap)
+            c.put(y, x, "┌" + "─" * max(8, card_w - 2) + "┐", "dim")
+            c.put(y + 1, x, "│ " + heading[:card_w - 4].ljust(card_w - 4) + " │", "accent")
+            c.put(y + 2, x, "│ " + value[:card_w - 4].ljust(card_w - 4) + " │", "title")
+            c.put(y + 3, x, "│ " + detail[:card_w - 4].ljust(card_w - 4) + " │", "dim")
+            c.put(y + 4, x, "└" + "─" * max(8, card_w - 2) + "┘", "dim")
+
+        lower_y = 16
+        c.put(lower_y, left, "RECENT ACTIVITY", "accent")
+        recent = self.events[-5:]
+        if recent:
+            for i, event in enumerate(reversed(recent)):
+                mark, st = {"running": (G["spin"][self.tick % len(G["spin"])], "accent"),
+                            "ok": (G["check"], "ok"), "failed": (G["cross"], "err")}.get(
+                                event.get("status"), (G["skip"], "dim"))
+                elapsed = f"  {event['took']:.1f}s" if event.get("took") else ""
+                c.put(lower_y + 2 + i, left, f"{mark} {event.get('tool', 'tool')}{elapsed}"[:width], st)
+        else:
+            c.put(lower_y + 2, left, "No tool activity yet. Ask GENESIS to inspect or build something.", "dim")
+
+        c.put(lower_y + 8, left, "QUICK ACTIONS", "accent")
+        actions = [("2", "Open conversation"), ("3", "Browse project files"),
+                   ("4", "Manage local models"), ("5", "Configure GENESIS")]
+        for i, (key, action) in enumerate(actions):
+            col = i % 2
+            row = i // 2
+            x = left + col * max(24, width // 2)
+            c.put(lower_y + 10 + row, x, f"[{key}] {action}"[:max(12, width // 2 - 2)], "plain")
 
     def _mood_view(self, mood: str) -> tuple[str, str, str]:
         spin = G["spin"][self.tick % len(G["spin"])]
@@ -717,6 +783,21 @@ class Workbench:
                 self.quit = True
         elif key == "f1":
             self.open_help()
+        elif not self.draft and key in {"1", "2", "3", "4", "5"}:
+            if key == "1":
+                self.view, self.focus = "dashboard", "input"
+            elif key == "2":
+                self.view, self.focus = "chat", "input"
+            elif key == "3":
+                self.view, self.focus = "files", "files"
+            elif key == "4":
+                self.view, self.focus = "chat", "input"
+                self.open_settings()
+                self.modal["page"], self.modal["selected"] = "models", 0
+                self._refresh_settings_modal()
+            elif key == "5":
+                self.view, self.focus = "chat", "input"
+                self.open_settings()
         elif key == "esc":
             if self.busy:
                 self.cancel.set()
@@ -725,7 +806,9 @@ class Workbench:
             else:
                 self.draft, self.cursor = "", 0
         elif key == "tab":
-            if self.draft.startswith("/") and self._slash_matches():
+            if self.view == "files" and self.focus == "files":
+                self.view, self.focus = "chat", "input"
+            elif self.draft.startswith("/") and self._slash_matches():
                 matches = self._slash_matches()
                 self.draft = matches[self.slash_index % len(matches)][0] + " "
                 self.cursor = len(self.draft)
