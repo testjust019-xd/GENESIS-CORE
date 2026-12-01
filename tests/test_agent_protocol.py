@@ -19,7 +19,7 @@ from genesis_core.agent_protocol import _decode_action, _partial_final_message
             },
         ),
         (
-            '{"action":"tool_call","name":"read_file","arguments":"{\"path\":\"note.txt\"}"}',
+            r'{"action":"tool_call","name":"read_file","arguments":"{\"path\":\"note.txt\"}"}',
             {
                 "action": "tool",
                 "tool": "read_text_file",
