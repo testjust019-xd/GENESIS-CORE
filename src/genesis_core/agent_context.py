@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -13,7 +14,7 @@ def build_retrieval_context(
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     """Return trusted-boundary-labelled context messages and local knowledge hits."""
     messages: list[dict[str, str]] = []
-    knowledge_hits = self.knowledge_store.search(content, limit=4)
+    knowledge_hits = knowledge_store.search(content, limit=4)
     if knowledge_hits:
         evidence = [
             {
@@ -32,7 +33,7 @@ def build_retrieval_context(
                 "the excerpts.\\n" + json.dumps(evidence, ensure_ascii=False)
             ),
         })
-    recalled = self.memory_store.search(content, limit=5)
+    recalled = memory_store.search(content, limit=5)
     if recalled:
         memory_context = [
             {
@@ -54,7 +55,7 @@ def build_retrieval_context(
                 json.dumps(memory_context, ensure_ascii=False)
             ),
         })
-    active_skills = self.skill_store.relevant(content, limit=3)
+    active_skills = skill_store.relevant(content, limit=3)
     if active_skills:
         skill_context = [{
             "name": item["name"],
