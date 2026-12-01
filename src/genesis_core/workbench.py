@@ -412,7 +412,7 @@ class Workbench:
             modal["hint"] = "↑↓ navigate · Enter open · Esc close"
             modal["lines"] = [(("› " if i == selected else "  ") + name, "sel" if i == selected else "title")
                               for i, (_, name, _) in enumerate(items)]
-            modal["lines"] += [("", "plain"), (desc, "dim") for _, _, desc in items[:0]]
+            modal["lines"] += [("", "plain"), (items[selected][2] if items else "", "dim")]
             modal["items"] = items
         elif page == "models":
             installed = model_hub.installed_models()
