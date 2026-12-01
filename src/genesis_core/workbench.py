@@ -202,9 +202,9 @@ class Workbench:
         c = self.c
         height, width = c.size()
         c.clear()
-        if height < 16 or width < 60:
+        if height < 24 or width < 60:
             c.put(0, 1, "◆ GENESIS CORE", "accent")
-            c.put(2, 1, "Terminal too small — use at least 60x16 for the V3 workspace.", "warn")
+            c.put(2, 1, "Terminal too small — use at least 60x24 for the V3 workspace.", "warn")
             c.put(4, 1, f"Current size: {width}x{height}", "dim")
             c.put(6, 1, "You can still use the classic chat with a larger terminal.", "dim")
             c.refresh()
@@ -756,7 +756,16 @@ class Workbench:
         elif name == "/sessions":
             self.open_sessions()
         elif name == "/files":
-            self.focus = "files"
+            self.view, self.focus = "files", "files"
+        elif name == "/dashboard":
+            self.view, self.focus = "dashboard", "input"
+        elif name == "/chat":
+            self.view, self.focus = "chat", "input"
+        elif name == "/models":
+            self.view, self.focus = "chat", "input"
+            self.open_settings()
+            self.modal["page"], self.modal["selected"] = "models", 0
+            self._refresh_settings_modal()
         elif name in {"/settings", "/setting"}:
             self.open_settings()
         elif name in {"/quit", "/exit"}:
