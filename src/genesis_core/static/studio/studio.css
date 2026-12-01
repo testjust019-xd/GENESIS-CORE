@@ -471,3 +471,8 @@ body.setup-open .shell { visibility: hidden; }
 
 .xp-sum { white-space: pre-wrap; }
 .xp-sources { display: flex; gap: 16px; flex-wrap: wrap; color: var(--dusk); }
+
+
+/* Quick actions in the Studio header */
+.topbar-action { min-height: 36px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+@media (max-width: 620px) { .topbar-action { padding: 0 9px; font-size: 12px; } }

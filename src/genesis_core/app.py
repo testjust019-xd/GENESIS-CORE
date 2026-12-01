@@ -55,6 +55,12 @@ class CursesCanvas(Canvas):
         self.screen = screen
         curses.curs_set(0)
         screen.keypad(True)
+        try:
+            # Enable mouse reporting so the scroll wheel works in browser terminals
+            # (Codespace, VS Code) where PgUp/PgDn are intercepted by the browser.
+            curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
+        except curses.error:
+            pass
         self.styles = {"plain": 0, "title": curses.A_BOLD, "dim": curses.A_DIM, "sel": curses.A_REVERSE, "code": 0}
         try:
             curses.start_color()
@@ -96,6 +102,17 @@ class CursesCanvas(Canvas):
         except KeyboardInterrupt:
             return "ctrl-c"
         except curses.error:
+            return None
+        if code == curses.KEY_MOUSE:
+            try:
+                _, _, _, _, bstate = curses.getmouse()
+            except curses.error:
+                return None
+            if bstate & curses.BUTTON4_PRESSED:
+                return "wheelup"
+            button5 = getattr(curses, "BUTTON5_PRESSED", 0)
+            if button5 and bstate & button5:
+                return "wheeldown"
             return None
         if isinstance(code, str):
             fixed = {"\n": "enter", "\r": "enter", "\x1b": "esc", "\x7f": "backspace", "\x08": "backspace",

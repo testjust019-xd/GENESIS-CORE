@@ -159,6 +159,7 @@ def test_needs_grounding_catches_research_and_who_is_phrasings():
     assert _needs_grounding("fait des recherches sur lui")
     assert _needs_grounding("qui est lamine yamal")
     assert _needs_grounding("parle-moi de lamine yamal")
+    assert _needs_grounding("ou joue-t-il actuellement ?")
     assert not _needs_grounding("salut")
     assert not _needs_grounding("cree un fichier test.txt")
 
@@ -182,3 +183,31 @@ def test_grounding_gap_keeps_no_web_access_message_when_research_is_unavailable(
     grounding = messages[1]["content"]
     assert "no web access" in grounding.lower()
     assert "research_search" not in grounding
+
+
+def test_auto_research_runs_when_factual_and_interactive(tmp_path):
+    adapter = RecordingAdapter(json.dumps({"action": "final", "message": "Selon les sources, Messi joue a l'Inter Miami."}))
+    store, agent = runtime_with_research(tmp_path, adapter)
+    approvals = []
+
+    def on_approval(req):
+        approvals.append(req["tool"])
+        return True
+
+    reply = agent.chat(store.create_session()["id"], "qui est messi ?", on_approval=on_approval)
+    assert approvals == ["research_search"]
+    assert any(item.get("tool") == "research_search" and item.get("status") == "completed" for item in reply.activity)
+    assert any("RESEARCH RESULTS" in m["content"] for m in adapter.seen[0])
+
+
+def test_auto_research_denied_keeps_honest_message_and_no_results(tmp_path):
+    adapter = RecordingAdapter(json.dumps({"action": "final", "message": "Je ne peux pas verifier."}))
+    store, agent = runtime_with_research(tmp_path, adapter)
+
+    def on_approval(req):
+        return False
+
+    reply = agent.chat(store.create_session()["id"], "qui est messi ?", on_approval=on_approval)
+    assert any(item.get("tool") == "research_search" and item.get("status") == "denied" for item in reply.activity)
+    assert not any("RESEARCH RESULTS" in m["content"] for m in adapter.seen[0])
+    assert "declined" in adapter.seen[0][1]["content"].lower()

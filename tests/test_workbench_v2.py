@@ -233,3 +233,19 @@ def test_model_start_failure_shows_the_reason_and_is_retried_on_send(env):
     assert len(attempts) == 2 and wb.model_label == "native/ok.gguf"
     assert wb.model_ok and canvas.seen("engine missing")
     assert canvas.seen("print(1)")  # the chat went through after the retry
+
+
+def test_mouse_wheel_scrolls_the_chat(env):
+    _, _, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    wb, _ = make(env, ["f10"])
+    wb.scroll = 0
+    wb.handle("wheelup")
+    assert wb.scroll == 3
+    wb.handle("wheelup")
+    assert wb.scroll == 6
+    wb.handle("wheeldown")
+    assert wb.scroll == 3
+    wb.handle("wheeldown")
+    wb.handle("wheeldown")
+    assert wb.scroll == 0

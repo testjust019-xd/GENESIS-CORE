@@ -584,6 +584,10 @@ class Workbench:
             self.scroll += max(3, self.c.size()[0] - 10)
         elif key == "pgdn":
             self.scroll = max(0, self.scroll - max(3, self.c.size()[0] - 10))
+        elif key == "wheelup":
+            self.scroll += 3
+        elif key == "wheeldown":
+            self.scroll = max(0, self.scroll - 3)
         elif key == "f5":
             self.entries = _safe_entries(self.root, self.relative)
             self.selected = 0
