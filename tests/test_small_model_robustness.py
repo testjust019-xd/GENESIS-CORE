@@ -8,8 +8,10 @@ from genesis_core.agent import (
     NO_TOOL_NOTE,
     AgentRuntime,
     _decode_action,
+    _needs_grounding,
 )
 from genesis_core.knowledge import KnowledgeStore
+from genesis_core.research import ResearchEngine
 from genesis_core.state import StateStore
 from genesis_core.tools import (
     ApprovalStore,
@@ -125,3 +127,58 @@ def test_recent_fact_question_with_local_source_is_not_flagged(tmp_path):
     )
     reply = agent.chat(store.create_session()["id"], "dernière finale ligue des champions")
     assert NO_SOURCE_NOTE not in reply.assistant_message["content"]
+
+
+class RecordingAdapter:
+    """Captures the full message list sent to the model so prompts can be asserted."""
+    config = SimpleNamespace(provider="fake", model="tiny")
+    supports_json_mode = False
+
+    def __init__(self, response: str):
+        self.response = response
+        self.seen: list[list[dict]] = []
+
+    def chat(self, messages, **options):
+        self.seen.append(messages)
+        return self.response
+
+
+def runtime_with_research(tmp_path, adapter):
+    store = StateStore(tmp_path / "genesis.db")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    executor = ToolExecutor(
+        build_core_registry(workspace, research_engine=ResearchEngine(store, KnowledgeStore(store))),
+        PermissionManager(), ApprovalStore(store.database_path),
+    )
+    return store, AgentRuntime(store=store, adapter=adapter, tool_executor=executor)
+
+
+def test_needs_grounding_catches_research_and_who_is_phrasings():
+    assert _needs_grounding("tu connais lamine yamal ?")
+    assert _needs_grounding("fait des recherches sur lui")
+    assert _needs_grounding("qui est lamine yamal")
+    assert _needs_grounding("parle-moi de lamine yamal")
+    assert not _needs_grounding("salut")
+    assert not _needs_grounding("cree un fichier test.txt")
+
+
+def test_grounding_gap_encourages_research_when_research_search_is_available(tmp_path):
+    adapter = RecordingAdapter(json.dumps({"action": "final", "message": "Je ne sais pas."}))
+    store, agent = runtime_with_research(tmp_path, adapter)
+    agent.chat(store.create_session()["id"], "qui est lamine yamal ?")
+    messages = adapter.seen[0]
+    # messages[0] is the system prompt; messages[1] is the grounding gap guidance.
+    grounding = messages[1]["content"]
+    assert "research_search" in grounding
+    assert "no web access" not in grounding.lower()
+
+
+def test_grounding_gap_keeps_no_web_access_message_when_research_is_unavailable(tmp_path):
+    adapter = RecordingAdapter("Je ne sais pas.")
+    store, agent = runtime(tmp_path, adapter)  # no tools, so no research_search
+    agent.chat(store.create_session()["id"], "qui est lamine yamal ?")
+    messages = adapter.seen[0]
+    grounding = messages[1]["content"]
+    assert "no web access" in grounding.lower()
+    assert "research_search" not in grounding

@@ -390,7 +390,9 @@ class Workbench:
             raise Cancelled()
         with self.lock:
             self.live = (self.live or "") + chunk
-        self.scroll = 0
+        # Only follow new output when the user is already at the bottom. If they scrolled
+        # up to read earlier output, keep their position instead of yanking them back down
+        # on every token (which made PgUp/PgDn feel broken while the model was replying).
 
     def _activity(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
@@ -399,6 +401,10 @@ class Workbench:
                 self.events.append({"tool": event.get("tool", "tool"), "status": "running", "t0": self.clock()})
             elif kind == "tool":
                 self._finish_event(event.get("tool"), "ok" if event.get("status") == "completed" else "failed")
+                if event.get("status") == "completed":
+                    # A tool may have created or changed files in the workspace; refresh the
+                    # browser so they appear immediately instead of waiting for a manual F5.
+                    self.entries = _safe_entries(self.root, self.relative)
             elif kind in {"tool_error", "tool_denied"}:
                 self._finish_event(event.get("tool"), "failed")
 

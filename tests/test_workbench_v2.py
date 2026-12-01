@@ -160,6 +160,35 @@ def test_write_diff_is_confined_to_workspace(tmp_path):
     assert lines and "new file" in lines[0][0]
 
 
+def test_workspace_panel_refreshes_when_a_tool_creates_a_file(env):
+    # Regression: after a write tool completed, the left panel kept showing the stale
+    # file list until the user pressed F5. The new file now appears immediately.
+    _, _, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    wb, _ = make(env, ["f10"])
+    assert not any(p.name == "created.txt" for p in wb.entries)
+    # Simulate the tool executor having written the file, then the activity event arriving.
+    (ws / "created.txt").write_text("salut", encoding="utf-8")
+    wb._activity({"type": "tool_start", "tool": "write_text_file",
+                  "arguments": {"path": "created.txt", "content": "salut"}})
+    wb._activity({"type": "tool", "tool": "write_text_file", "status": "completed"})
+    assert any(p.name == "created.txt" for p in wb.entries)
+
+
+def test_streaming_keeps_the_user_scroll_position(env):
+    # Regression: _token reset self.scroll to 0 on every token, so pressing PgUp to read
+    # earlier output while the model was replying snapped you back to the bottom instantly.
+    _, _, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    wb, _ = make(env, ["f10"])
+    wb.scroll = 12  # the user scrolled up to read
+    wb._token("more tokens arriving")
+    assert wb.scroll == 12  # position preserved while streaming
+    wb.scroll = 0  # back at the bottom
+    wb._token("more tokens")
+    assert wb.scroll == 0  # auto-follow still works at the bottom
+
+
 def test_small_terminal_message(env):
     store, sid, ws = env
     canvas = FakeCanvas(["f10"], width=30, height=8)

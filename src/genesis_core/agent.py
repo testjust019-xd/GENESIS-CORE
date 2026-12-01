@@ -40,7 +40,10 @@ dates, scores or quotations: when you do not know a specific fact, say so plainl
 _FACTUAL_RE = re.compile(
     r"\b(dernier|derni[eè]re|r[ée]cent|actuel(?:le)?|aujourd'?hui|cette ann[ée]e|20[2-9]\d|"
     r"latest|current|recent|today|this year|who won|qui a gagn[ée]|score|r[ée]sultat|"
-    r"classement|prix|price|news|actualit[ée]s?|champion|finale|transfert|cours de)\b",
+    r"classement|prix|price|news|actualit[ée]s?|champion|finale|transfert|cours de|"
+    r"recherche[s]?|research|search|cherche|informe(?:-moi|-toi)?|look up|find out|"
+    r"d[ée]couvre|parle-?moi de|tell me about|qui est|qui sont|who is|who are|"
+    r"connais|connaissez|connaissons|connait|sais-?tu|sais-?vous)\b",
     re.IGNORECASE,
 )
 _FILE_REQUEST_RE = re.compile(
@@ -338,17 +341,25 @@ class AgentRuntime:
         )
 
         grounding_gap = not knowledge_hits and _needs_grounding(content)
+        catalogue = self._tool_catalogue()
+        has_research = any(item.get("name") == "research_search" for item in catalogue)
         if grounding_gap:
-            messages.insert(1, {
-                "role": "system",
-                "content": (
+            if has_research:
+                grounding_msg = (
+                    "This question needs verified, up-to-date information that is not in your "
+                    "local knowledge. Call the research_search tool to look it up before answering; "
+                    "the user will be asked to approve the request. Do not state specific names, "
+                    "dates, scores or results from memory as facts. If the user declines the "
+                    "research request, say plainly that you could not verify the answer."
+                )
+            else:
+                grounding_msg = (
                     "NO VERIFIED SOURCE is available for this question and you have no web access. "
                     "Do not state specific names, dates, scores or results from memory as facts. "
                     "Say what you do not know, and offer general context clearly marked as uncertain."
-                ),
-            })
+                )
+            messages.insert(1, {"role": "system", "content": grounding_msg})
 
-        catalogue = self._tool_catalogue()
         if catalogue:
             messages.append({
                 "role": "system",
