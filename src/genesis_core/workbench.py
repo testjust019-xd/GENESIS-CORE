@@ -254,14 +254,16 @@ class Workbench:
 
         if self.view == "dashboard":
             self._draw_dashboard(main_left + 2, width - 2, height)
+        elif self.view == "files":
+            self._draw_files_view(main_left + 2, width - 2, height)
         else:
-            c.put(5, main_left + 2, "CONVERSATION" if self.view != "files" else "WORKSPACE BROWSER", "accent")
+            c.put(5, main_left + 2, "CONVERSATION", "accent")
             c.put(5, max(main_left + 18, width - 24), "LIVE  ·  LOCAL-FIRST", "dim")
             c.put(6, main_left + 1, "─" * max(1, main_width - 3), "dim")
             self._draw_chat(main_left + 2, width - 2, height)
 
         c.put(height - 5, main_left + 1, "─" * max(1, main_width - 3), "dim")
-        if self.view == "chat" or self.view == "files":
+        if self.view == "chat":
             self._draw_input(width, height)
         else:
             footer = "1 overview · 2 chat · 3 files · 4 models · 5 settings · F10 exit"
@@ -270,6 +272,34 @@ class Workbench:
         if self.modal:
             self._draw_modal(width, height)
         c.refresh()
+
+    def _draw_files_view(self, left: int, right: int, height: int) -> None:
+        """Dedicated project browser view with safe, workspace-confined navigation."""
+        c = self.c
+        width = max(20, right - left)
+        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
+        c.put(5, left, "PROJECT EXPLORER", "accent")
+        c.put(6, left, f"WORKSPACE  {self.root}", "dim")
+        c.put(7, left, f"PATH  {rel}", "title")
+        c.put(9, left, "NAME".ljust(max(24, width - 20)) + "TYPE       SIZE", "dim")
+        c.put(10, left, "─" * width, "dim")
+        rows = max(1, height - 17)
+        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
+        if not self.entries:
+            c.put(12, left + 2, "This folder is empty.", "dim")
+        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
+            item = self.entries[index]
+            is_dir = item.is_dir()
+            kind = "DIRECTORY" if is_dir else "FILE"
+            try:
+                size = "—" if is_dir else f"{item.stat().st_size:,} B"
+            except OSError:
+                size = "?"
+            name = ("▸ " if is_dir else "  ") + item.name
+            line = f"{name[:max(12, width - 22)]:<{max(12, width - 22)}} {kind:<10} {size:>8}"
+            c.put(11 + row, left, line[:width], "sel" if index == self.selected else "plain")
+        c.put(height - 6, left, "ENTER open · BACKSPACE parent · F5 refresh", "dim")
+        c.put(height - 5, left, "TAB or ESC return to chat", "dim")
 
     def _draw_dashboard(self, left: int, right: int, height: int) -> None:
         """Compact live overview built only from state already held by the workbench."""
@@ -812,6 +842,8 @@ class Workbench:
                 self.cancel.set()
             elif self.focus == "files":
                 self.focus = "input"
+                if self.view == "files":
+                    self.view = "chat"
             else:
                 self.draft, self.cursor = "", 0
         elif key == "tab":
