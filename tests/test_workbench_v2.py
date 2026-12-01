@@ -299,7 +299,7 @@ def test_settings_can_select_installed_native_model(env, tmp_path, monkeypatch):
 
 
 def test_v3_dashboard_renders_live_workspace_overview(env):
-    wb, canvas = make(env, ["1", "f10"])
+    wb, canvas = make(env, ["f2", "f10"])
     run(wb)
     assert wb.view == "dashboard"
     assert canvas.seen("MISSION CONTROL")
@@ -308,7 +308,7 @@ def test_v3_dashboard_renders_live_workspace_overview(env):
 
 
 def test_v3_number_navigation_opens_models_and_settings(env):
-    wb, canvas = make(env, ["4", "esc", "5", "esc", "f10"])
+    wb, canvas = make(env, ["f6", "esc", "f7", "esc", "f10"])
     run(wb)
     assert canvas.seen("MODEL MANAGER")
     assert canvas.seen("GENESIS SETTINGS")
@@ -327,7 +327,7 @@ def test_v3_files_tab_opens_dedicated_project_explorer(env):
     _, _, ws = env
     ws.mkdir(parents=True, exist_ok=True)
     (ws / "readme.md").write_text("# hello", encoding="utf-8")
-    wb, canvas = make(env, ["3", "f10"])
+    wb, canvas = make(env, ["f4", "f10"])
     run(wb)
     assert wb.view == "files"
     assert canvas.seen("PROJECT EXPLORER")
