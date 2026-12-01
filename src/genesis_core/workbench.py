@@ -214,7 +214,7 @@ class Workbench:
         # Header / brand bar
         c.put(0, 1, "◆ GENESIS", "accent")
         c.put(0, 12, "CORE  /  COMMAND CENTER", "dim")
-        status = f"{glyph} {label.upper()}"
+        status = f"{glyph} {label.upper()}  ·  {self.model_label}"
         c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
         c.put(1, 1, f"SESSION  /  {title}"[: max(10, width - 3)], "title")
         c.put(2, 0, "━" * (width - 1), "accent")
@@ -307,7 +307,8 @@ class Workbench:
         draw_orb(self.c, top, centre, self.tick // 2, "idle" if not self.busy else "work")
         lines = [
             ("WELCOME TO GENESIS", "accent"),
-            ("Your local intelligence workspace", "title"),
+            ("What are we working on?", "title"),
+            ("Your local intelligence workspace", "dim"),
             ("", "plain"),
             ("Ask a question  ·  Plan a mission  ·  Build something", "dim"),
             ("Type /help to explore commands", "dim"),
