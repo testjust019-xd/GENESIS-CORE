@@ -1445,6 +1445,8 @@ function boot() {
   for (const b of $$('.rail-btn[data-view]')) b.addEventListener('click', () => go(b.dataset.view));
   $('#more-btn').addEventListener('click', openPalette);
   $('#title-btn').addEventListener('click', openConversations);
+  $('#new-chat-btn').addEventListener('click', newConversation);
+  $('#research-btn').addEventListener('click', () => { app.libTab = 'research'; go('library'); });
   $('#palette-btn').addEventListener('click', openPalette);
   $('#theme-btn').addEventListener('click', toggleTheme);
   $('#inspector-btn').addEventListener('click', () => openInspector());
