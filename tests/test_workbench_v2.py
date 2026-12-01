@@ -320,3 +320,15 @@ def test_v3_slash_dashboard_and_chat_commands(env):
     assert wb.view == "dashboard"
     wb.run_command("/chat")
     assert wb.view == "chat"
+
+
+
+def test_v3_files_tab_opens_dedicated_project_explorer(env):
+    _, _, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "readme.md").write_text("# hello", encoding="utf-8")
+    wb, canvas = make(env, ["3", "f10"])
+    run(wb)
+    assert wb.view == "files"
+    assert canvas.seen("PROJECT EXPLORER")
+    assert canvas.seen("readme.md")
