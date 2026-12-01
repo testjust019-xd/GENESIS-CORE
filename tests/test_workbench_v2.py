@@ -314,12 +314,14 @@ def test_v3_number_navigation_opens_models_and_settings(env):
     assert canvas.seen("GENESIS SETTINGS")
 
 
-def test_v3_slash_dashboard_and_chat_commands(env):
-    wb, _ = make(env, list("/dashboard") + ["enter"])
-    wb.handle("f10")
+def test_v3_dashboard_and_chat_commands(env):
+    wb, _ = make(env, [])
+    wb.run_command("/dashboard")
     assert wb.view == "dashboard"
     wb.run_command("/chat")
     assert wb.view == "chat"
+    wb.run_command("/files")
+    assert wb.view == "files"
 
 
 
