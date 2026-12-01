@@ -192,29 +192,61 @@ class Workbench:
 
     # ------------------------------------------------------------- drawing
     def draw(self) -> None:
+        """Render the GENESIS terminal command center."""
         c = self.c
         height, width = c.size()
         c.clear()
-        if height < 12 or width < 40:
-            c.put(0, 0, "Please enlarge the terminal (40x12 minimum).", "warn")
+        if height < 14 or width < 52:
+            c.put(0, 1, "GENESIS CORE", "accent")
+            c.put(2, 1, "Terminal too small — use at least 52x14.", "warn")
+            c.put(4, 1, f"Current size: {width}x{height}", "dim")
             c.refresh()
             return
-        self.tick += 1
-        mood = self.current_mood()
-        glyph, label, style = self._mood_view(mood)
-        title = (self.store.get_session(self.session_id) or {}).get("title", "New conversation")
-        c.put(0, 1, "GENESIS", "accent")
-        c.put(0, 10, G["skip"] + " " + title[: max(8, width - 40)], "dim")
-        chip = f"{glyph} {label}   {self.model_label}"
-        c.put(0, max(0, width - len(chip) - 2), chip, style)
-        c.put(1, 0, "─" * (width - 1), "dim")
 
-        sidebar = 0 if width < 80 else min(30, width // 4)
-        narrow_files = width < 80 and self.focus == "files"
-        if sidebar or narrow_files:
-            self._draw_files(width if narrow_files else sidebar, height)
-        if not narrow_files:
-            self._draw_chat(sidebar + (1 if sidebar else 0), width, height)
+        self.tick += 1
+        glyph, label, style = self._mood_view(self.current_mood())
+        session = self.store.get_session(self.session_id) or {}
+        title = session.get("title", "New conversation")
+        sidebar = min(29, max(24, width // 5))
+        main_left = sidebar + 1
+        main_width = width - main_left
+
+        # Header / brand bar
+        c.put(0, 1, "◆ GENESIS", "accent")
+        c.put(0, 12, "CORE  /  COMMAND CENTER", "dim")
+        status = f"{glyph} {label.upper()}"
+        c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
+        c.put(1, 1, f"SESSION  /  {title}"[: max(10, width - 3)], "title")
+        c.put(2, 0, "━" * (width - 1), "accent")
+
+        # Left navigation and workspace panel
+        c.put(4, 2, "WORKSPACE", "accent")
+        c.put(5, 2, "FILES & PROJECT", "dim")
+        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
+        c.put(7, 2, "▸ " + rel[: sidebar - 5], "title")
+        rows = max(1, height - 14)
+        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
+        if not self.entries:
+            c.put(9, 4, "No files yet", "dim")
+        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
+            item = self.entries[index]
+            label_file = ("▸ " if item.is_dir() else "· ") + item.name
+            c.put(9 + row, 2, label_file[: sidebar - 4].ljust(sidebar - 4)
+                  if index == self.selected and self.focus == "files" else label_file[:sidebar - 4],
+                  "sel" if index == self.selected and self.focus == "files" else "plain")
+        c.put(height - 5, 2, "TAB  switch panel", "dim")
+        c.put(height - 4, 2, "F5   refresh files", "dim")
+        for y in range(3, height - 2):
+            c.put(y, sidebar, "│", "dim")
+
+        # Main conversation header and content
+        c.put(4, main_left + 2, "CONVERSATION", "accent")
+        c.put(4, max(main_left + 16, width - 24), "LIVE  ·  PRIVATE", "dim")
+        c.put(5, main_left + 1, "─" * max(1, main_width - 3), "dim")
+        self._draw_chat(main_left + 2, width - 2, height)
+
+        # Composer and footer are visually separated from the transcript.
+        c.put(height - 5, main_left + 1, "─" * max(1, main_width - 3), "dim")
         self._draw_input(width, height)
         if self.modal:
             self._draw_modal(width, height)
@@ -235,22 +267,8 @@ class Workbench:
                 "stopped": (G["skip"], "stopped", "warn")}.get(mood, (G["dot"], "ready", "ok"))
 
     def _draw_files(self, panel: int, height: int) -> None:
-        c = self.c
-        active = self.focus == "files"
-        c.put(2, 1, "Workspace", "accent" if active else "title")
-        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
-        c.put(3, 1, rel[: panel - 2], "dim")
-        rows = height - 8
-        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
-        if not self.entries:
-            c.put(5, 1, "(empty)", "dim")
-        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
-            item = self.entries[index]
-            label = ("▸ " if item.is_dir() else "  ") + item.name
-            c.put(4 + row, 1, label[: panel - 2].ljust(panel - 2) if index == self.selected and active else label[: panel - 2],
-                  "sel" if index == self.selected and active else "plain")
-        for y in range(2, height - 4):
-            c.put(y, panel, "│", "dim")
+        """Legacy entry point retained for integrations; draw() owns the sidebar."""
+        return
 
     def _draw_chat(self, left: int, width: int, height: int) -> None:
         c = self.c
@@ -285,42 +303,47 @@ class Workbench:
         from genesis_core.app import draw_orb
 
         centre = left + (width - left) // 2
-        top = max(3, (height - 14) // 2)
+        top = max(6, (height - 15) // 2)
         draw_orb(self.c, top, centre, self.tick // 2, "idle" if not self.busy else "work")
-        lines = ["What are we working on?", "", "Ask a question, or describe a task.",
-                 "Type / for commands. Tab opens your files."]
-        for index, text in enumerate(lines):
-            self.c.put(top + 6 + index, max(left, centre - len(text) // 2), text, "title" if index == 0 else "dim")
+        lines = [
+            ("WELCOME TO GENESIS", "accent"),
+            ("Your local intelligence workspace", "title"),
+            ("", "plain"),
+            ("Ask a question  ·  Plan a mission  ·  Build something", "dim"),
+            ("Type /help to explore commands", "dim"),
+        ]
+        for index, (text, style) in enumerate(lines):
+            self.c.put(top + 6 + index, max(left, centre - len(text) // 2), text, style)
 
     def _draw_input(self, width: int, height: int) -> None:
         c = self.c
-        c.put(height - 4, 0, "─" * (width - 1), "dim")
         if self.toast_text and self.clock() < self.toast_until:
-            c.put(height - 5, max(0, width - len(self.toast_text) - 3), " " + self.toast_text + " ", "warn")
+            c.put(height - 6, max(1, width - len(self.toast_text) - 4), " " + self.toast_text + " ", "warn")
         lines = (self.draft + " ").split("\n")
         show = lines[-2:]
-        row = height - 3
+        row = height - 4
         focus = self.focus == "input" and not self.modal
         before = self.draft[: self.cursor]
         cursor_line = before.count("\n")
         cursor_col = len(before) - (before.rfind("\n") + 1)
         offset = max(0, len(lines) - 2)
+        c.put(height - 3, 2, "✦ MESSAGE", "accent")
+        c.put(height - 3, max(2, width - 19), "ENTER  SEND", "dim")
         for index, text in enumerate(show):
-            prefix = f"{G['arrow']} " if index + offset == 0 else "  "
-            c.put(row + index, 1, prefix + text.rstrip("\n")[: width - 4], "plain")
+            prefix = "› " if index + offset == 0 else "  "
+            c.put(row + index, 2, prefix + text.rstrip("\n")[: width - 6], "plain")
             if focus and index + offset == cursor_line and (self.tick // 5) % 2 == 0:
-                c.put(row + index, 3 + min(cursor_col, width - 6),
+                c.put(row + index, 4 + min(cursor_col, width - 8),
                       (text + " ")[cursor_col] if cursor_col < len(text) + 1 else " ", "sel")
         if self.draft.startswith("/") and "\n" not in self.draft and focus:
             matches = self._slash_matches()
             for index, (name, desc) in enumerate(matches):
                 text = f" {name:<10} {desc}"
-                c.put(height - 5 - len(matches) + index, 1, text[: width - 3].ljust(min(width - 3, 50)),
+                c.put(height - 6 - len(matches) + index, 2, text[: width - 5].ljust(min(width - 5, 54)),
                       "sel" if index == self.slash_index % max(1, len(matches)) else "plain")
-        status = f"{G['dot']} {self.autonomy}   {self.root}"
-        hint = "Esc stop · Tab files · / commands · F1 help · F10 exit" if self.busy else \
-            "Enter send · \\ new line · Tab files · / commands · F1 help · F10 exit"
-        c.put(height - 1, 1, status[: max(0, width - 4)], "dim")
+        status = f"● {self.autonomy.upper()}   {self.model_label if hasattr(self, 'model_label') else self.root.name}"
+        hint = "ESC stop · TAB files · F1 help · F10 exit" if self.busy else "TAB files · / commands · F1 help · F10 exit"
+        c.put(height - 1, 2, status[: max(0, width - 4)], "dim")
         if len(status) + len(hint) + 6 < width:
             c.put(height - 1, width - len(hint) - 2, hint, "dim")
 
