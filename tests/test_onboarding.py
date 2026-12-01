@@ -1,6 +1,5 @@
 from genesis_core.onboarding import recommend_models, resource_profile
 
-
 GIB = 1024 ** 3
 
 
@@ -41,6 +40,7 @@ def test_resource_profile_warns_about_low_disk():
 
 def test_pull_ollama_model_streams_progress(monkeypatch):
     import json
+
     from genesis_core.onboarding import pull_ollama_model
 
     class FakeResponse:
@@ -68,9 +68,10 @@ def test_pull_ollama_model_streams_progress(monkeypatch):
 
 def test_setup_offers_single_detected_model_as_primary(monkeypatch, tmp_path):
     import io
+
+    from genesis_core.config import read_settings
     from genesis_core.models import RuntimeStatus
     from genesis_core.onboarding import run_setup
-    from genesis_core.config import read_settings
 
     monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "genesis"))
     monkeypatch.setattr("genesis_core.onboarding.inspect_hardware", lambda: {

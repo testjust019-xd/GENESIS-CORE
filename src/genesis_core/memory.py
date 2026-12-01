@@ -8,10 +8,11 @@ from __future__ import annotations
 import re
 import sqlite3
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from genesis_core.state import StateStore
 
@@ -65,7 +66,7 @@ class MemoryStore:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def add(
         self,
@@ -197,4 +198,4 @@ class MemoryStore:
                 raise KeyError(memory_id)
 
 
-__all__ = ["MEMORY_TYPES", "MEMORY_STATUSES", "MemoryError", "MemoryStore"]
+__all__ = ["MEMORY_STATUSES", "MEMORY_TYPES", "MemoryError", "MemoryStore"]

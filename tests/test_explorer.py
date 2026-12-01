@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +23,7 @@ class Provider:
 
 class Clock:
     def __init__(self):
-        self.t = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
+        self.t = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
 
     def __call__(self):
         return self.t

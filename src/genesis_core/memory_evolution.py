@@ -10,14 +10,13 @@ import json
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from genesis_core.conversation_memory import (
     ConversationMemoryEngine,
-    ConversationMemoryError,
 )
-from genesis_core.memory import MEMORY_TYPES, MemoryStore
+from genesis_core.memory import MemoryStore
 from genesis_core.state import StateStore
 
 
@@ -77,7 +76,7 @@ class MemoryEvolutionEngine:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def _chat_adapter(self) -> Any:
         if self.adapter is None:

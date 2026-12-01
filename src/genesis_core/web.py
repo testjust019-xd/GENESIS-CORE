@@ -6,6 +6,7 @@ import json
 import os
 import queue
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -13,35 +14,47 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from genesis_core import __version__
-from genesis_core.config import get_search_settings, set_search_settings
+from genesis_core.adapters import create_chat_adapter
 from genesis_core.agent import AgentRuntime, ModelError, build_default_tool_executor
 from genesis_core.artifacts import ArtifactError, ArtifactStore
-from genesis_core.hardware import inspect_hardware
-from genesis_core.models import discover_runtimes
-from genesis_core.missions import MissionError, MissionStore
-from genesis_core.mission_engine import MissionEngine, MissionEngineError
-from genesis_core.multi_agent import MultiAgentEngine, MultiAgentError
-from genesis_core.memory import MemoryError, MemoryStore
+from genesis_core.config import get_search_settings, set_search_settings
 from genesis_core.conversation_memory import ConversationMemoryEngine, ConversationMemoryError
-from genesis_core.memory_evolution import MemoryEvolutionEngine, MemoryEvolutionError
-from genesis_core.knowledge import KnowledgeError, KnowledgeStore
-from genesis_core.research import ResearchEngine, ResearchError
-from genesis_core.research_intelligence import ResearchIntelligence, ResearchIntelligenceError
-from genesis_core.learning import LearningEngine, LearningError
 from genesis_core.evaluation import EvaluationEngine, EvaluationError
-from genesis_core.experience import ExperienceError, ExperienceStore
 from genesis_core.evolution import EvolutionEngine, EvolutionError
 from genesis_core.evolution_feedback import EvolutionFeedbackEngine, FeedbackError
+from genesis_core.experience import ExperienceError, ExperienceStore
+from genesis_core.explorer import ExplorerEngine, ExplorerWorker
+from genesis_core.hardware import inspect_hardware
+from genesis_core.knowledge import KnowledgeError, KnowledgeStore
+from genesis_core.learning import LearningEngine, LearningError
+from genesis_core.memory import MemoryError, MemoryStore
+from genesis_core.memory_evolution import MemoryEvolutionEngine, MemoryEvolutionError
+from genesis_core.mission_engine import MissionEngine, MissionEngineError
+from genesis_core.missions import MissionError, MissionStore
+from genesis_core.models import discover_runtimes
+from genesis_core.multi_agent import MultiAgentEngine, MultiAgentError
+from genesis_core.research import ResearchEngine, ResearchError
+from genesis_core.research_intelligence import ResearchIntelligence, ResearchIntelligenceError
 from genesis_core.skills import SkillError, SkillStore
 from genesis_core.state import StateStore
 from genesis_core.tools import ToolError
+from genesis_core.web_explorer import Activity
+from genesis_core.web_explorer import build_router as build_explorer_router
 from genesis_core.web_setup import build_router as build_setup_router
-from genesis_core.web_explorer import Activity, build_router as build_explorer_router
-from genesis_core.explorer import ExplorerEngine, ExplorerWorker
-from genesis_core.adapters import create_chat_adapter
 from genesis_core.web_workspace import build_router as build_workspace_router
 
-app = FastAPI(title="GENESIS CORE Studio", version=__version__)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: start the background explorer worker.
+    explorer_worker.start()
+    try:
+        yield
+    finally:
+        # Shutdown: stop the worker cleanly.
+        explorer_worker.stop()
+
+
+app = FastAPI(title="GENESIS CORE Studio", version=__version__, lifespan=lifespan)
 store = StateStore()
 tool_executor, approval_store = build_default_tool_executor(store)
 agent = AgentRuntime(store=store, tool_executor=tool_executor)
@@ -76,16 +89,6 @@ async def _track_activity(request, call_next):
     if request.method == "POST" and request.url.path.startswith("/api/sessions"):
         activity.touch()
     return await call_next(request)
-
-
-@app.on_event("startup")
-def _start_explorer() -> None:
-    explorer_worker.start()
-
-
-@app.on_event("shutdown")
-def _stop_explorer() -> None:
-    explorer_worker.stop()
 
 
 app.include_router(build_workspace_router(Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis")) / "workspace"))

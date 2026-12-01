@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from genesis_core.experience import ExperienceStore
@@ -87,8 +87,8 @@ class ContextManager:
         try:
             value = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
             if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
-            age_days = max(0.0, (datetime.now(timezone.utc) - value).total_seconds() / 86400)
+                value = value.replace(tzinfo=UTC)
+            age_days = max(0.0, (datetime.now(UTC) - value).total_seconds() / 86400)
             return max(0.0, 3.0 * (1.0 - age_days / 365.0))
         except (TypeError, ValueError):
             return 0.0

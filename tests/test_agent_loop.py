@@ -4,7 +4,11 @@ from types import SimpleNamespace
 from genesis_core.agent import AgentRuntime
 from genesis_core.state import StateStore
 from genesis_core.tools import (
-    ApprovalStore, PermissionManager, ToolExecutor, ToolRegistry, ToolSpec,
+    ApprovalStore,
+    PermissionManager,
+    ToolExecutor,
+    ToolRegistry,
+    ToolSpec,
     build_core_registry,
 )
 

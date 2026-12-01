@@ -3,7 +3,8 @@ import json
 import pytest
 
 from genesis_core.conversation_memory import (
-    ConversationMemoryEngine, ConversationMemoryError,
+    ConversationMemoryEngine,
+    ConversationMemoryError,
 )
 from genesis_core.memory import MemoryStore
 from genesis_core.state import StateStore

@@ -8,11 +8,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from genesis_core.agent import ModelError
 from genesis_core.adapters import create_chat_adapter
+from genesis_core.agent import ModelError
 from genesis_core.state import StateStore
 
 MAX_ROLES = 4
@@ -127,7 +127,7 @@ class MultiAgentEngine:
             raise MultiAgentError("Specialist roles cannot be repeated.")
 
         run_id = uuid.uuid4().hex[:16]
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         adapter = self.adapter or create_chat_adapter()
         provider = getattr(getattr(adapter, "config", None), "provider", "unknown")
         model = getattr(getattr(adapter, "config", None), "model", "unknown")
@@ -169,18 +169,18 @@ class MultiAgentEngine:
                     db.execute(
                         "INSERT INTO agent_collaboration_steps "
                         "(run_id, position, role, output, created_at) VALUES (?, ?, ?, ?, ?)",
-                        (run_id, position, role, output, datetime.now(timezone.utc).isoformat()),
+                        (run_id, position, role, output, datetime.now(UTC).isoformat()),
                     )
             with sqlite3.connect(self.store.database_path) as db:
                 db.execute(
                     "UPDATE agent_collaboration_runs SET status='completed', completed_at=? WHERE id=?",
-                    (datetime.now(timezone.utc).isoformat(), run_id),
+                    (datetime.now(UTC).isoformat(), run_id),
                 )
         except Exception as exc:
             with sqlite3.connect(self.store.database_path) as db:
                 db.execute(
                     "UPDATE agent_collaboration_runs SET status='failed', completed_at=? WHERE id=?",
-                    (datetime.now(timezone.utc).isoformat(), run_id),
+                    (datetime.now(UTC).isoformat(), run_id),
                 )
             if isinstance(exc, (ModelError, MultiAgentError)):
                 raise
@@ -223,4 +223,4 @@ class MultiAgentEngine:
         return result
 
 
-__all__ = ["MultiAgentEngine", "MultiAgentError", "ROLE_CATALOG"]
+__all__ = ["ROLE_CATALOG", "MultiAgentEngine", "MultiAgentError"]

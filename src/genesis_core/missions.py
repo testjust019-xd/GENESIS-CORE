@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from genesis_core.state import StateStore
 
@@ -105,7 +106,7 @@ class MissionStore:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def create(self, title: str, description: str = "", priority: int = 3) -> dict[str, Any]:
         title = title.strip()
@@ -341,4 +342,4 @@ class MissionStore:
         return self.get_task(task_id) or current
 
 
-__all__ = ["MissionError", "MissionStore", "STATUSES", "TASK_STATUSES"]
+__all__ = ["STATUSES", "TASK_STATUSES", "MissionError", "MissionStore"]

@@ -13,8 +13,9 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, TextIO
+from typing import TextIO
 
 try:  # readline is unavailable on some platforms
     import readline  # type: ignore
@@ -201,9 +202,9 @@ def play_intro(render, out: TextIO | None = None, sleep=time.sleep) -> None:
 def welcome_panel(version: str, session_title: str, model: str, workspace: str,
                   enabled: bool | None = None, width: int | None = None, state: str = "idle") -> str:
     """Compact Claude-Code-style welcome panel with the GENESIS avatar."""
-    b = lambda s: paint(s, "bold", enabled=enabled)  # noqa: E731
-    d = lambda s: paint(s, "dim", enabled=enabled)  # noqa: E731
-    c = lambda s: paint(s, "bright_cyan", "bold", enabled=enabled)  # noqa: E731
+    b = lambda s: paint(s, "bold", enabled=enabled)
+    d = lambda s: paint(s, "dim", enabled=enabled)
+    c = lambda s: paint(s, "bright_cyan", "bold", enabled=enabled)
     info_rows = [
         f"{c('GENESIS CORE')}  {d('v' + version)}",
         f"{d('session')}    {b(session_title)}",
@@ -405,10 +406,9 @@ def render_inline(text: str, enabled: bool | None = None) -> str:
     return text
 
 
-_PY_KW = ("def class return if elif else for while import from as with try except finally raise "
-          "lambda yield pass break continue in not and or is None True False async await global nonlocal").split()
-_SH_KW = "if then else elif fi for do done while case esac function in export echo cd sudo pip pkg git".split()
-_JS_KW = "const let var function return if else for while import from export class new this null true false async await".split()
+_PY_KW = ["def", "class", "return", "if", "elif", "else", "for", "while", "import", "from", "as", "with", "try", "except", "finally", "raise", "lambda", "yield", "pass", "break", "continue", "in", "not", "and", "or", "is", "None", "True", "False", "async", "await", "global", "nonlocal"]
+_SH_KW = ["if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "function", "in", "export", "echo", "cd", "sudo", "pip", "pkg", "git"]
+_JS_KW = ["const", "let", "var", "function", "return", "if", "else", "for", "while", "import", "from", "export", "class", "new", "this", "null", "true", "false", "async", "await"]
 _STRING = r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
 
 
@@ -527,7 +527,7 @@ class Spinner:
             self._thread = threading.Thread(target=self._run, daemon=True)
             self._thread.start()
 
-    def __enter__(self) -> "Spinner":
+    def __enter__(self) -> Spinner:
         self.start()
         return self
 

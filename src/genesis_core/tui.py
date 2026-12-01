@@ -7,27 +7,27 @@ import os
 import shlex
 import time
 from pathlib import Path
-from genesis_core.agent import AgentRuntime, ModelError
-from genesis_core import model_hub, ui_pt
-from genesis_core.evaluation import EvaluationEngine, EvaluationError, evals_dir
+
+from genesis_core import __version__, model_hub, ui, ui_pt
 from genesis_core.adapters import ModelConfig, create_chat_adapter
+from genesis_core.agent import AgentRuntime, ModelError
 from genesis_core.config import read_settings, set_model, write_settings
-from genesis_core.hardware import inspect_hardware
-from genesis_core.native_runtime import NativeRuntime, NativeRuntimeError, INSTALL_HELP, find_engine
-from genesis_core.models import discover_runtimes
-from genesis_core.missions import MissionError, MissionStore
-from genesis_core.mission_engine import MissionEngine, MissionEngineError
-from genesis_core.multi_agent import MultiAgentEngine
-from genesis_core.memory import MemoryError, MemoryStore
 from genesis_core.conversation_memory import ConversationMemoryEngine, ConversationMemoryError
+from genesis_core.evaluation import EvaluationEngine, EvaluationError, evals_dir
+from genesis_core.hardware import inspect_hardware
 from genesis_core.knowledge import KnowledgeError, KnowledgeStore
+from genesis_core.learning import LearningEngine, LearningError
+from genesis_core.memory import MemoryError, MemoryStore
+from genesis_core.mission_engine import MissionEngine, MissionEngineError
+from genesis_core.missions import MissionError, MissionStore
+from genesis_core.models import discover_runtimes
+from genesis_core.multi_agent import MultiAgentEngine
+from genesis_core.native_runtime import INSTALL_HELP, NativeRuntime, NativeRuntimeError, find_engine
 from genesis_core.research import ResearchEngine, ResearchError
 from genesis_core.research_intelligence import ResearchIntelligence, ResearchIntelligenceError
-from genesis_core.learning import LearningEngine, LearningError
-from genesis_core.skills import SkillError, SkillStore
-from genesis_core import __version__, ui
-from genesis_core.state import StateStore
 from genesis_core.setup_core import permission_profile
+from genesis_core.skills import SkillError, SkillStore
+from genesis_core.state import StateStore
 from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
 from genesis_core.workbench import run_workbench
 

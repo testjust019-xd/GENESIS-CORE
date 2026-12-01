@@ -7,10 +7,10 @@ import pytest
 
 fastapi = pytest.importorskip("fastapi")
 
-from fastapi import HTTPException  # noqa: E402
+from fastapi import HTTPException
 
-from genesis_core import web  # noqa: E402
-from genesis_core.state import StateStore  # noqa: E402
+from genesis_core import web
+from genesis_core.state import StateStore
 
 
 def test_root_serves_studio_shell():

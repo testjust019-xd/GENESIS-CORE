@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +88,7 @@ class LearningEngine:
     def _decode_json(raw: str) -> dict[str, Any]:
         text = raw.strip()
         if text.startswith("```"):
-            text = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", text, flags=re.I)
+            text = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", text, flags=re.IGNORECASE)
         try:
             value = json.loads(text)
         except (TypeError, json.JSONDecodeError) as exc:
@@ -141,7 +141,7 @@ class LearningEngine:
         ])
         curriculum = self._validate_curriculum(self._decode_json(raw))
         course_id = uuid.uuid4().hex[:16]
-        created_at = datetime.now(timezone.utc).isoformat()
+        created_at = datetime.now(UTC).isoformat()
         config = adapter.config
         with sqlite3.connect(self.database_path, timeout=10) as db:
             db.execute(
@@ -210,7 +210,7 @@ class LearningEngine:
                 raise KeyError(lesson_id)
             concepts = json.loads(lesson["expected_concepts"])
             matched = [term for term in concepts if re.search(
-                r"(?<!\w)" + re.escape(term) + r"(?!\w)", answer, flags=re.I
+                r"(?<!\w)" + re.escape(term) + r"(?!\w)", answer, flags=re.IGNORECASE
             )]
             missing = [term for term in concepts if term not in matched]
             score = round(100 * len(matched) / len(concepts))
@@ -222,7 +222,7 @@ class LearningEngine:
                 "INSERT INTO learning_attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (uuid.uuid4().hex[:16], lesson_id, answer.strip(), score,
                  json.dumps(matched), json.dumps(missing), xp,
-                 datetime.now(timezone.utc).isoformat()),
+                 datetime.now(UTC).isoformat()),
             )
             db.execute(
                 "UPDATE learning_lessons SET best_score=?, completed=MAX(completed, ?) WHERE id=?",

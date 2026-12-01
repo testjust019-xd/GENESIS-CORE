@@ -6,7 +6,6 @@ import pytest
 from genesis_core.learning import LearningEngine, LearningError
 from genesis_core.state import StateStore
 
-
 CURRICULUM = {
     "title": "Python foundations",
     "goal": "Learn Python basics",

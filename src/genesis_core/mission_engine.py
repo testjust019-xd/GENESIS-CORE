@@ -8,10 +8,9 @@ from typing import Any
 from genesis_core.agent import AgentRuntime, ModelError
 from genesis_core.context_manager import ContextManager
 from genesis_core.experience import ExperienceStore
-from genesis_core.missions import MissionError, MissionStore
+from genesis_core.missions import MissionStore
 from genesis_core.multi_agent import MultiAgentEngine
 from genesis_core.state import StateStore
-
 
 MAX_MISSION_TASKS = 8
 

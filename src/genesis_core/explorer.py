@@ -14,11 +14,12 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
-from genesis_core.audit import AuditLog
 from genesis_core import explorer_sources
+from genesis_core.audit import AuditLog
 from genesis_core.config import read_settings, write_settings
 from genesis_core.knowledge import KnowledgeStore
 from genesis_core.research import ResearchEngine, ResearchError
@@ -113,7 +114,7 @@ class ExplorerEngine:
         self.audit = audit or AuditLog(self.state)
         self.summarizer = summarizer
         self.fetch = fetch or explorer_sources.fetch_text
-        self.now = clock or (lambda: datetime.now(timezone.utc))
+        self.now = clock or (lambda: datetime.now(UTC))
         self.database_path = self.state.database_path
         with self._db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS explorer_topics (

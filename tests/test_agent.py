@@ -129,7 +129,12 @@ def test_decode_action_normalizes_common_local_model_formats():
 
 
 def test_agent_creates_file_from_direct_model_action_after_approval(tmp_path):
-    from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
+    from genesis_core.tools import (
+        ApprovalStore,
+        PermissionManager,
+        ToolExecutor,
+        build_core_registry,
+    )
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -151,7 +156,12 @@ def test_agent_creates_file_from_direct_model_action_after_approval(tmp_path):
 
 
 def test_agent_retries_once_after_unsupported_action_format(tmp_path):
-    from genesis_core.tools import ApprovalStore, PermissionManager, ToolExecutor, build_core_registry
+    from genesis_core.tools import (
+        ApprovalStore,
+        PermissionManager,
+        ToolExecutor,
+        build_core_registry,
+    )
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()

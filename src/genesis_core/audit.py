@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,7 @@ class AuditLog:
         with sqlite3.connect(self.database_path, timeout=10) as db:
             db.execute(
                 "INSERT INTO audit_log (created_at, actor, action, target, status, detail) VALUES (?,?,?,?,?,?)",
-                (datetime.now(timezone.utc).isoformat(), actor[:40], action[:80], target[:300], status[:20], detail[:1000]),
+                (datetime.now(UTC).isoformat(), actor[:40], action[:80], target[:300], status[:20], detail[:1000]),
             )
 
     def list(self, limit: int = 100, actor: str | None = None) -> list[dict[str, Any]]:
@@ -37,7 +37,7 @@ class AuditLog:
             return [dict(row) for row in db.execute(query, args)]
 
     def count_today(self, action: str, status: str | None = None) -> int:
-        start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
         query = "SELECT COUNT(*) FROM audit_log WHERE action = ? AND created_at >= ?" + (" AND status = ?" if status else "")
         args = [action, start] + ([status] if status else [])
         with sqlite3.connect(self.database_path, timeout=10) as db:

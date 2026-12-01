@@ -13,7 +13,11 @@ from genesis_core.config import get_search_settings, read_settings, set_model, s
 from genesis_core.hardware import format_bytes, inspect_hardware
 from genesis_core.models import discover_runtimes
 from genesis_core.onboarding import (
-    print_welcome, recommend_models, resource_profile, run_first_start_if_needed, run_setup,
+    print_welcome,
+    recommend_models,
+    resource_profile,
+    run_first_start_if_needed,
+    run_setup,
 )
 
 DEFAULT_HOME = Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis"))

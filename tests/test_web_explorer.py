@@ -3,11 +3,11 @@ import time
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
-from fastapi import HTTPException  # noqa: E402
+from fastapi import HTTPException
 
-from genesis_core import explorer, web_explorer  # noqa: E402
-from genesis_core.research import ResearchEngine  # noqa: E402
-from genesis_core.state import StateStore  # noqa: E402
+from genesis_core import explorer, web_explorer
+from genesis_core.research import ResearchEngine
+from genesis_core.state import StateStore
 
 
 class Provider:

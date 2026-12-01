@@ -1,8 +1,6 @@
 import io
 from contextlib import redirect_stdout
 
-import pytest
-
 from genesis_core import tui
 
 
@@ -16,7 +14,7 @@ def run_session(monkeypatch, tmp_path, lines):
         (tmp_path / "settings.json").read_text()) if (tmp_path / "settings.json").exists() else {})
     monkeypatch.setattr(tui, "set_model", lambda p, m, base_url=None: (tmp_path / "settings.json").write_text(
         __import__("json").dumps({"model": {"provider": p, "name": m}})) or tmp_path / "settings.json")
-    monkeypatch.setattr(tui, "discover_runtimes", lambda: [])
+    monkeypatch.setattr(tui, "discover_runtimes", list)
     answers = iter(lines)
     monkeypatch.setattr("builtins.input", lambda _="": next(answers))
     buf = io.StringIO()
@@ -41,6 +39,7 @@ def test_model_rejects_bad_input(monkeypatch, tmp_path):
 
 def test_model_install_downloads_starts_engine_and_remembers(monkeypatch, tmp_path):
     import json
+
     from genesis_core import model_hub
 
     home = tmp_path / "home"
@@ -51,7 +50,7 @@ def test_model_install_downloads_starts_engine_and_remembers(monkeypatch, tmp_pa
     monkeypatch.delenv("GENESIS_MODEL_PROVIDER", raising=False)
     monkeypatch.setattr(tui, "read_settings", lambda: json.loads(settings.read_text()) if settings.exists() else {})
     monkeypatch.setattr(tui, "write_settings", lambda data: settings.write_text(json.dumps(data)) or settings)
-    monkeypatch.setattr(tui, "discover_runtimes", lambda: [])
+    monkeypatch.setattr(tui, "discover_runtimes", list)
 
     def fake_download(model, directory=None, progress=None, **kw):
         target = model_hub.models_dir(home)
@@ -80,8 +79,9 @@ def test_model_install_downloads_starts_engine_and_remembers(monkeypatch, tmp_pa
 
 def test_model_install_reports_missing_engine(monkeypatch, tmp_path):
     out = None
-    from genesis_core import model_hub
     import json
+
+    from genesis_core import model_hub
 
     home = tmp_path / "home"
     settings = tmp_path / "settings.json"
@@ -89,7 +89,7 @@ def test_model_install_reports_missing_engine(monkeypatch, tmp_path):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr(tui, "read_settings", lambda: json.loads(settings.read_text()) if settings.exists() else {})
     monkeypatch.setattr(tui, "write_settings", lambda data: settings.write_text(json.dumps(data)) or settings)
-    monkeypatch.setattr(tui, "discover_runtimes", lambda: [])
+    monkeypatch.setattr(tui, "discover_runtimes", list)
     monkeypatch.setattr(tui.model_hub, "download", lambda m, directory=None, progress=None, **kw: (
         (model_hub.models_dir(home).mkdir(parents=True, exist_ok=True)),
         (model_hub.models_dir(home) / m.filename).write_bytes(b"GGUF"),
@@ -106,6 +106,7 @@ def test_model_install_reports_missing_engine(monkeypatch, tmp_path):
 def test_eval_and_evolve_commands(monkeypatch, tmp_path):
     import json
     from types import SimpleNamespace
+
     from genesis_core import agent as agent_module
 
     class Fake:
@@ -119,7 +120,7 @@ def test_eval_and_evolve_commands(monkeypatch, tmp_path):
     monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr(tui, "read_settings", lambda: json.loads(settings.read_text()) if settings.exists() else {})
-    monkeypatch.setattr(tui, "discover_runtimes", lambda: [])
+    monkeypatch.setattr(tui, "discover_runtimes", list)
     monkeypatch.setattr(agent_module, "create_chat_adapter", lambda: Fake())
     monkeypatch.setattr("genesis_core.evaluation.create_chat_adapter", lambda: Fake())
     answers = iter(["/evolve", "/eval", "/eval run", "/eval history", "/eval skill nope", "/evolve", "/quit"])
@@ -146,7 +147,7 @@ def test_avatar_command_persists_style(monkeypatch, tmp_path):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr(tui, "read_settings", lambda: json.loads(settings.read_text()) if settings.exists() else {})
     monkeypatch.setattr(tui, "write_settings", lambda data: settings.write_text(json.dumps(data)) or settings)
-    monkeypatch.setattr(tui, "discover_runtimes", lambda: [])
+    monkeypatch.setattr(tui, "discover_runtimes", list)
     answers = iter(["/avatar", "/avatar owl", "/avatar dragon", "/quit"])
     monkeypatch.setattr("builtins.input", lambda _="": next(answers))
     buf = io.StringIO()
@@ -166,7 +167,7 @@ def test_approve_always_skips_next_prompt(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     from genesis_core import agent as agent_module
-    from genesis_core.tools import ToolRegistry, ToolSpec
+    from genesis_core.tools import ToolSpec
 
     calls = []
     registry_holder = {}
@@ -197,7 +198,7 @@ def test_approve_always_skips_next_prompt(monkeypatch, tmp_path):
     monkeypatch.setenv("GENESIS_HOME", str(home))
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr(tui, "build_core_registry", build)
-    monkeypatch.setattr(tui, "discover_runtimes", lambda: [])
+    monkeypatch.setattr(tui, "discover_runtimes", list)
     monkeypatch.setattr(agent_module, "create_chat_adapter", lambda: Fake())
     answers = iter(["first request", "a", "second request", "/quit"])
     prompts = []

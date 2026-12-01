@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from genesis_core import explorer, explorer_sources as xs
+from genesis_core import explorer
+from genesis_core import explorer_sources as xs
 from genesis_core.research import ResearchEngine
 from genesis_core.state import StateStore
 

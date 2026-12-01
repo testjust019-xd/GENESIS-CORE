@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Any, Callable
-from urllib.request import Request, urlopen
+from collections.abc import Callable
+from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from genesis_core.config import read_settings, set_model, write_settings
 from genesis_core.hardware import inspect_hardware

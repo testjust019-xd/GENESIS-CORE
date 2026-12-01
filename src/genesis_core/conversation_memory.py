@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from genesis_core.adapters import ChatAdapter, create_chat_adapter
@@ -52,7 +52,7 @@ class ConversationMemoryEngine:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def _adapter(self) -> ChatAdapter:
         if self.adapter is None:
@@ -215,4 +215,4 @@ class ConversationMemoryEngine:
         return candidate
 
 
-__all__ = ["ConversationMemoryError", "ConversationMemoryEngine"]
+__all__ = ["ConversationMemoryEngine", "ConversationMemoryError"]

@@ -126,7 +126,7 @@ def test_page_url_validation_blocks_local_and_non_http_targets():
 
 
 def test_fetch_source_page_persists_extracted_text_and_rejects_rejected_source(tmp_path, monkeypatch):
-    import genesis_core.research as research
+    from genesis_core import research
 
     state = StateStore(tmp_path / "genesis.db")
     store = ResearchStore(state)

@@ -15,9 +15,10 @@ import re
 import sqlite3
 import time
 import uuid
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from genesis_core.adapters import ModelError, create_chat_adapter
 from genesis_core.state import StateStore
@@ -262,7 +263,7 @@ class EvaluationEngine:
             "provider": getattr(config, "provider", "unknown"), "model": getattr(config, "model", "unknown"),
             "score": score, "passed": passed_count, "total": total, "errors": errors,
             "duration": time.monotonic() - started,
-            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         with self._db() as db:
             db.execute("INSERT INTO eval_runs VALUES (:id,:suite,:label,:skill_id,:provider,:model,:score,:passed,:total,:errors,:duration,:created_at)", run)
@@ -314,7 +315,7 @@ class EvaluationEngine:
             "base_score": base["score"], "candidate_score": cand["score"], "total": cand["total"],
             "caveat": ("Single run on a small suite: model sampling is noisy, so treat small "
                        "differences as weak evidence and re-run before deciding."),
-            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         if record:
             with self._db() as db:

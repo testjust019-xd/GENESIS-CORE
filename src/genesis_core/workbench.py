@@ -9,10 +9,10 @@ try:
     import curses
 except ImportError:  # pragma: no cover - Windows without a curses provider
     curses = None  # type: ignore[assignment]
-import os
 import textwrap
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 
 def visible_lines(messages: list[dict[str, Any]], width: int) -> list[str]:

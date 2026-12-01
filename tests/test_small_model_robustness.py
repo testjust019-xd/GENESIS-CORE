@@ -4,12 +4,18 @@ from types import SimpleNamespace
 from genesis_core import adapters
 from genesis_core.adapters import ChatAdapter, ModelConfig
 from genesis_core.agent import (
-    NO_SOURCE_NOTE, NO_TOOL_NOTE, AgentRuntime, _decode_action,
+    NO_SOURCE_NOTE,
+    NO_TOOL_NOTE,
+    AgentRuntime,
+    _decode_action,
 )
 from genesis_core.knowledge import KnowledgeStore
 from genesis_core.state import StateStore
 from genesis_core.tools import (
-    ApprovalStore, PermissionManager, ToolExecutor, build_core_registry,
+    ApprovalStore,
+    PermissionManager,
+    ToolExecutor,
+    build_core_registry,
 )
 
 

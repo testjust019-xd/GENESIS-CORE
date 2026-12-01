@@ -1,5 +1,6 @@
-from types import SimpleNamespace
 import json
+from types import SimpleNamespace
+
 import pytest
 
 from genesis_core.research import ResearchStore

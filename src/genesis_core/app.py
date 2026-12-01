@@ -12,8 +12,9 @@ import locale
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 try:  # curses is missing on some Windows Pythons
     import curses

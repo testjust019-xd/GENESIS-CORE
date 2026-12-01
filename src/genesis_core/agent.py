@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import json
-import re
 import os
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from genesis_core.adapters import ChatAdapter, ModelError, create_chat_adapter
-from genesis_core.state import StateStore
-from genesis_core.setup_core import permission_profile
-from genesis_core.memory import MemoryStore
 from genesis_core.knowledge import KnowledgeStore
+from genesis_core.memory import MemoryStore
 from genesis_core.research import ResearchEngine
+from genesis_core.setup_core import permission_profile
 from genesis_core.skills import SkillStore
+from genesis_core.state import StateStore
 from genesis_core.tools import (
-    ApprovalStore, PermissionManager, ToolError, ToolExecutor, build_core_registry,
+    ApprovalStore,
+    PermissionManager,
+    ToolError,
+    ToolExecutor,
+    build_core_registry,
 )
 
 SYSTEM_PROMPT = """You are GENESIS, a general-purpose local-first AI agent.

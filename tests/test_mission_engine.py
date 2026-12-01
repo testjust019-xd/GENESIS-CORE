@@ -4,9 +4,9 @@ from types import SimpleNamespace
 import pytest
 
 from genesis_core.agent import AgentRuntime
+from genesis_core.knowledge import KnowledgeStore
 from genesis_core.mission_engine import MissionEngine, MissionEngineError
 from genesis_core.missions import MissionStore
-from genesis_core.knowledge import KnowledgeStore
 from genesis_core.state import StateStore
 
 

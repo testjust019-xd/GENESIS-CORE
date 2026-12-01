@@ -9,10 +9,11 @@ import ast
 import json
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 
 class ToolError(RuntimeError):
@@ -170,7 +171,7 @@ class ApprovalStore:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def create(self, tool_name: str, arguments: dict[str, Any], reason: str) -> str:
         approval_id = uuid.uuid4().hex[:12]
@@ -287,7 +288,7 @@ def build_core_registry(workspace: str | Path, research_engine: Any | None = Non
     registry.register(ToolSpec(
         name="time_now", description="Return the current UTC time.",
         parameters={"type": "object", "properties": {}, "additionalProperties": False},
-        handler=lambda _: {"utc": datetime.now(timezone.utc).isoformat()},
+        handler=lambda _: {"utc": datetime.now(UTC).isoformat()},
         capabilities=frozenset({"clock"}),
     ))
 

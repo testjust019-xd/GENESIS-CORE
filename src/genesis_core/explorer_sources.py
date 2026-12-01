@@ -10,7 +10,8 @@ import base64
 import html
 import json
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -56,7 +57,7 @@ def strip_markdown(text: str) -> str:
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)       # images and badges
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)    # links keep their text
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"```.*?```", " ", text, flags=re.DOTALL)
     return _clean(re.sub(r"[#>*_`|]", " ", text), 100_000)
 
 
@@ -112,7 +113,7 @@ def parse_caption_url(page: str, prefer: tuple[str, ...] = ("en", "fr")) -> str 
 
 
 def parse_transcript(xml: str, limit: int = 6000) -> str:
-    parts = re.findall(r"<text[^>]*>(.*?)</text>", xml, flags=re.S)
+    parts = re.findall(r"<text[^>]*>(.*?)</text>", xml, flags=re.DOTALL)
     return _clean(html.unescape(" ".join(html.unescape(p) for p in parts)), limit)
 
 

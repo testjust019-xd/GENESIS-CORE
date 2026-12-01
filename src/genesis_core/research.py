@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import socket
-from html.parser import HTMLParser
 import os
+import socket
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from html.parser import HTMLParser
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
@@ -278,7 +278,7 @@ class ResearchStore:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def save_run(self, query: str, provider: str, results: list[dict[str, Any]]) -> dict[str, Any]:
         run_id, now = uuid.uuid4().hex[:16], self._now()
@@ -466,6 +466,10 @@ class ResearchEngine:
 
 
 __all__ = [
-    "BraveSearchProvider", "ResearchEngine", "ResearchError", "ResearchStore",
-    "SearchProvider", "SearXNGProvider",
+    "BraveSearchProvider",
+    "ResearchEngine",
+    "ResearchError",
+    "ResearchStore",
+    "SearXNGProvider",
+    "SearchProvider",
 ]

@@ -1,9 +1,9 @@
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
-from fastapi import HTTPException  # noqa: E402
+from fastapi import HTTPException
 
-from genesis_core import setup_core, web_setup  # noqa: E402
+from genesis_core import setup_core, web_setup
 
 
 class Api:

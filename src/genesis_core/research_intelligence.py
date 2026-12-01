@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from genesis_core.adapters import ChatAdapter, create_chat_adapter
@@ -161,7 +161,7 @@ class ResearchIntelligence:
         } for item in sources]
         config = self._adapter().config
         report_id = uuid.uuid4().hex[:16]
-        created_at = datetime.now(timezone.utc).isoformat()
+        created_at = datetime.now(UTC).isoformat()
         with sqlite3.connect(self.database_path, timeout=10) as db:
             db.execute(
                 "INSERT INTO research_reports VALUES (?, ?, ?, ?, ?, ?, ?)",
