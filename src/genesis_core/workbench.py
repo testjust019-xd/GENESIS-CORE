@@ -68,6 +68,8 @@ COMMANDS = (
     ("/new", "Start a new conversation"),
     ("/sessions", "Switch to an earlier conversation"),
     ("/files", "Focus the workspace files"),
+    ("/settings", "Open GENESIS settings"),
+    ("/setting", "Open GENESIS settings"),
     ("/quit", "Leave the workbench"),
 )
 MAX_PREVIEW_BYTES = 256 * 1024
@@ -198,7 +200,7 @@ class Workbench:
         c.clear()
         if height < 14 or width < 52:
             c.put(0, 1, "GENESIS CORE", "accent")
-            c.put(2, 1, "Terminal too small — use at least 52x14.", "warn")
+            c.put(2, 1, "Terminal too small — enlarge to at least 52x14.", "warn")
             c.put(4, 1, f"Current size: {width}x{height}", "dim")
             c.refresh()
             return
@@ -566,6 +568,8 @@ class Workbench:
             self.open_sessions()
         elif name == "/files":
             self.focus = "files"
+        elif name in {"/settings", "/setting"}:
+            self.open_settings()
         elif name in {"/quit", "/exit"}:
             self.quit = True
         else:
