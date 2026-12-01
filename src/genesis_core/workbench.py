@@ -223,8 +223,8 @@ class Workbench:
         status = f"{glyph} {label.upper()}  ·  {self.model_label}"
         c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
         c.put(1, 1, f"PROJECT  /  {self.root.name}    SESSION  /  {title}"[:width - 3], "title")
-        tabs = [("1", "OVERVIEW", "dashboard"), ("2", "CHAT", "chat"),
-                ("3", "FILES", "files"), ("4", "MODELS", "models"), ("5", "SETTINGS", "settings")]
+        tabs = [("F2", "OVERVIEW", "dashboard"), ("F3", "CHAT", "chat"),
+                ("F4", "FILES", "files"), ("F6", "MODELS", "models"), ("F7", "SETTINGS", "settings")]
         x = 2
         for key, name, view in tabs:
             active = self.view == view
@@ -248,7 +248,7 @@ class Workbench:
                   "sel" if active else "plain")
         c.put(height - 5, 2, "TAB  switch focus", "dim")
         c.put(height - 4, 2, "F5   refresh files", "dim")
-        c.put(height - 3, 2, "1-5  navigate", "dim")
+        c.put(height - 3, 2, "F2-F7 navigate", "dim")
         for y in range(4, height - 2):
             c.put(y, sidebar, "│", "dim")
 
@@ -266,7 +266,7 @@ class Workbench:
         if self.view == "chat":
             self._draw_input(width, height)
         else:
-            footer = "1 overview · 2 chat · 3 files · 4 models · 5 settings · F10 exit"
+            footer = "F2 overview · F3 chat · F4 files · F6 models · F7 settings · F10 exit"
             c.put(height - 2, main_left + 2, footer[:main_width - 4], "dim")
             c.put(height - 1, main_left + 2, f"{self.autonomy.upper()}  ·  {self.model_label}", "dim")
         if self.modal:
@@ -342,8 +342,8 @@ class Workbench:
             c.put(lower_y + 2, left, "No tool activity yet. Ask GENESIS to inspect or build something.", "dim")
 
         c.put(lower_y + 8, left, "QUICK ACTIONS", "accent")
-        actions = [("2", "Open conversation"), ("3", "Browse project files"),
-                   ("4", "Manage local models"), ("5", "Configure GENESIS")]
+        actions = [("F3", "Open conversation"), ("F4", "Browse project files"),
+                   ("F6", "Manage local models"), ("F7", "Configure GENESIS")]
         for i, (key, action) in enumerate(actions):
             col = i % 2
             row = i // 2
@@ -822,19 +822,19 @@ class Workbench:
                 self.quit = True
         elif key == "f1":
             self.open_help()
-        elif not self.draft and key in {"1", "2", "3", "4", "5"}:
-            if key == "1":
+        elif key in {"f2", "f3", "f4", "f6", "f7"}:
+            if key == "f2":
                 self.view, self.focus = "dashboard", "input"
-            elif key == "2":
+            elif key == "f3":
                 self.view, self.focus = "chat", "input"
-            elif key == "3":
+            elif key == "f4":
                 self.view, self.focus = "files", "files"
-            elif key == "4":
+            elif key == "f6":
                 self.view, self.focus = "chat", "input"
                 self.open_settings()
                 self.modal["page"], self.modal["selected"] = "models", 0
                 self._refresh_settings_modal()
-            elif key == "5":
+            elif key == "f7":
                 self.view, self.focus = "chat", "input"
                 self.open_settings()
         elif key == "esc":
