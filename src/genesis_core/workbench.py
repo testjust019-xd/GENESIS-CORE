@@ -387,6 +387,116 @@ class Workbench:
         lines += [(f"{name:<12}{desc}", "plain") for name, desc in COMMANDS]
         self.modal = {"kind": "help", "title": "Keys and commands", "lines": lines, "hint": "Esc close"}
 
+    def open_settings(self) -> None:
+        """Open the persistent terminal settings centre."""
+        self.modal = {"kind": "settings", "page": "home", "selected": 0,
+                      "hint": "↑↓ navigate · Enter open · Esc close"}
+        self._refresh_settings_modal()
+
+    def _refresh_settings_modal(self) -> None:
+        modal = self.modal
+        if not modal or modal.get("kind") != "settings":
+            return
+        from genesis_core import model_hub
+        from genesis_core.config import get_search_settings, read_settings
+        page = modal.get("page", "home")
+        selected = modal.get("selected", 0)
+        if page == "home":
+            items = [
+                ("models", "Models", "Install, select and remove local GGUF models"),
+                ("agent", "Agent behaviour", "Autonomy and approval preferences"),
+                ("research", "Research provider", "Offline, SearXNG or Brave search"),
+                ("system", "System information", "Workspace, config and runtime paths"),
+            ]
+            modal["title"] = "GENESIS SETTINGS"
+            modal["hint"] = "↑↓ navigate · Enter open · Esc close"
+            modal["lines"] = [(("› " if i == selected else "  ") + name, "sel" if i == selected else "title")
+                              for i, (_, name, _) in enumerate(items)]
+            modal["lines"] += [("", "plain"), (desc, "dim") for _, _, desc in items[:0]]
+            modal["items"] = items
+        elif page == "models":
+            installed = model_hub.installed_models()
+            saved = read_settings()
+            native_file = (saved.get("native") or {}).get("file")
+            items = [("installed", path) for path in installed] + [("catalog", model) for model in model_hub.CATALOG]
+            lines = [("INSTALLED MODELS", "accent")]
+            if installed:
+                for path in installed:
+                    active = "  · PRIMARY" if path.name == native_file else ""
+                    lines.append((f"{'› ' if len(lines)-1 == selected else '  '}{path.name}{active}", "sel" if len(lines)-1 == selected else "plain"))
+            else:
+                lines.append(("  No downloaded GGUF models yet", "dim"))
+            lines += [("", "plain"), ("MODEL CATALOGUE  ·  Hugging Face", "accent")]
+            catalog_offset = len(lines)
+            for model in model_hub.CATALOG:
+                idx = len(items) - len(model_hub.CATALOG) + (len(lines) - catalog_offset)
+                lines.append((f"{'› ' if idx == selected else '  '}↓ {model.title}  ·  {model_hub.format_size(model.size_gb * model_hub.GB)}", "sel" if idx == selected else "plain"))
+            modal["title"] = "MODEL MANAGER"
+            modal["hint"] = "↑↓ choose · Enter select/download · D remove · Esc back"
+            modal["lines"] = lines
+            modal["items"] = items
+        elif page == "agent":
+            from genesis_core.setup_core import AUTONOMY
+            current = (read_settings().get("profile") or {}).get("autonomy", "careful")
+            items = [(key, label, description) for key, label, description in AUTONOMY]
+            modal["title"] = "AGENT BEHAVIOUR"
+            modal["hint"] = "↑↓ choose · Enter save · Esc back"
+            modal["lines"] = [(f"{'› ' if i == selected else '  '}{label}{'  · CURRENT' if key == current else ''}", "sel" if i == selected else "plain")
+                              for i, (key, label, _) in enumerate(items)]
+            modal["lines"] += [("", "plain"), (items[selected][2] if items else "", "dim")]
+            modal["items"] = items
+        elif page == "research":
+            from genesis_core.config import get_search_settings
+            current = get_search_settings()["provider"]
+            items = [("offline", "Offline only"), ("searxng", "SearXNG"), ("brave", "Brave Search")]
+            modal["title"] = "RESEARCH PROVIDER"
+            modal["hint"] = "↑↓ choose · Enter save · Esc back"
+            modal["lines"] = [(f"{'› ' if i == selected else '  '}{label}{'  · CURRENT' if key == current else ''}", "sel" if i == selected else "plain")
+                              for i, (key, label) in enumerate(items)]
+            modal["lines"] += [("", "plain"), ("SearXNG URL is retained from the existing configuration.", "dim")]
+            modal["items"] = items
+        elif page == "system":
+            from genesis_core.config import settings_path
+            from genesis_core.model_hub import models_dir
+            modal["title"] = "SYSTEM INFORMATION"
+            modal["hint"] = "Esc back"
+            modal["lines"] = [
+                ("WORKSPACE", "accent"), (str(self.root), "plain"), ("", "plain"),
+                ("SETTINGS", "accent"), (str(settings_path()), "plain"), ("", "plain"),
+                ("MODEL STORAGE", "accent"), (str(models_dir()), "plain"),
+                ("", "plain"), ("Changes to the active model may require a restart.", "dim"),
+            ]
+            modal["items"] = []
+
+    def _start_model_download(self, model: Any) -> None:
+        from genesis_core import model_hub
+
+        cancel = threading.Event()
+        modal = {"kind": "model_download", "title": "DOWNLOADING MODEL", "model": model,
+                 "done": 0, "total": 0, "status": "Downloading…", "error": "", "cancel": cancel,
+                 "hint": "Esc cancel · partial download can be resumed"}
+        self.modal = modal
+
+        class DownloadCancelled(Exception):
+            pass
+
+        def worker() -> None:
+            try:
+                def progress(done: int, total: int) -> None:
+                    if cancel.is_set():
+                        raise DownloadCancelled()
+                    modal["done"], modal["total"] = done, total
+                path = model_hub.download(model, progress=progress)
+                modal["status"] = f"Installed: {path.name}"
+            except DownloadCancelled:
+                modal["status"] = "Cancelled · partial file kept for resume"
+            except Exception as exc:
+                modal["error"] = str(exc)
+                modal["status"] = "Download failed"
+            modal["finished"] = True
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def open_viewer(self, path: Path) -> None:
         try:
             if path.stat().st_size > MAX_PREVIEW_BYTES:
