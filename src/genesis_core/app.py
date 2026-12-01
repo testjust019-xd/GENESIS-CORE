@@ -126,7 +126,8 @@ class CursesCanvas(Canvas):
                  curses.KEY_RIGHT: "right", curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace",
                  curses.KEY_RESIZE: "resize", curses.KEY_HOME: "home", curses.KEY_END: "end",
                  curses.KEY_PPAGE: "pgup", curses.KEY_NPAGE: "pgdn", curses.KEY_DC: "delete",
-                 curses.KEY_F1: "f1", curses.KEY_F5: "f5", curses.KEY_F10: "f10"}
+                 curses.KEY_F1: "f1", curses.KEY_F2: "f2", curses.KEY_F3: "f3", curses.KEY_F4: "f4",
+                 curses.KEY_F5: "f5", curses.KEY_F6: "f6", curses.KEY_F7: "f7", curses.KEY_F10: "f10"}
         return names.get(code)
 
 

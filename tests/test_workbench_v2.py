@@ -295,3 +295,61 @@ def test_settings_can_select_installed_native_model(env, tmp_path, monkeypatch):
     wb.handle("enter")  # First installed model
     assert read_settings()["native"]["file"] == "tiny.gguf"
     assert wb.modal is None
+
+
+
+def test_v3_dashboard_renders_live_workspace_overview(env):
+    wb, canvas = make(env, ["f2", "f10"])
+    run(wb)
+    assert wb.view == "dashboard"
+    assert canvas.seen("MISSION CONTROL")
+    assert canvas.seen("RECENT ACTIVITY")
+    assert canvas.seen("QUICK ACTIONS")
+
+
+def test_v3_number_navigation_opens_models_and_settings(env):
+    wb, canvas = make(env, ["f6", "esc", "esc", "f7", "esc", "f10"])
+    run(wb)
+    assert canvas.seen("MODEL MANAGER")
+    assert canvas.seen("GENESIS SETTINGS")
+
+
+def test_v3_dashboard_and_chat_commands(env):
+    wb, _ = make(env, [])
+    wb.run_command("/dashboard")
+    assert wb.view == "dashboard"
+    wb.run_command("/chat")
+    assert wb.view == "chat"
+    wb.run_command("/files")
+    assert wb.view == "files"
+
+
+
+def test_v3_files_tab_opens_dedicated_project_explorer(env):
+    _, _, ws = env
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "readme.md").write_text("# hello", encoding="utf-8")
+    wb, canvas = make(env, ["f4", "f10"])
+    run(wb)
+    assert wb.view == "files"
+    assert canvas.seen("PROJECT EXPLORER")
+    assert canvas.seen("readme.md")
+
+
+
+def test_v3_copy_latest_reply_uses_terminal_clipboard(env, monkeypatch):
+    import base64
+    import genesis_core.workbench as workbench_module
+
+    wb, _ = make(env, [])
+    wb.messages = [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "Here is the answer."},
+    ]
+    written = []
+    monkeypatch.setattr(workbench_module.os, "write", lambda fd, data: written.append((fd, data)) or len(data))
+    wb.copy_latest_reply()
+    assert written and written[0][0] == 1
+    sequence = written[0][1].decode("ascii")
+    encoded = sequence.removeprefix("\x1b]52;c;").removesuffix("\x07")
+    assert base64.b64decode(encoded).decode("utf-8") == "Here is the answer."

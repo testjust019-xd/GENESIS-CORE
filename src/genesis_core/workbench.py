@@ -10,6 +10,8 @@ try:
 except ImportError:  # pragma: no cover - Windows without a curses provider
     curses = None  # type: ignore[assignment]
 import textwrap
+import base64
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -68,6 +70,9 @@ COMMANDS = (
     ("/new", "Start a new conversation"),
     ("/sessions", "Switch to an earlier conversation"),
     ("/files", "Focus the workspace files"),
+    ("/dashboard", "Open the live dashboard"),
+    ("/chat", "Return to the conversation"),
+    ("/models", "Open the model manager"),
     ("/settings", "Open GENESIS settings"),
     ("/setting", "Open GENESIS settings"),
     ("/quit", "Leave the workbench"),
@@ -157,6 +162,7 @@ class Workbench:
         self.history: list[str] = []
         self.history_index: int | None = None
         self.focus = "input"
+        self.view = "chat"
         self.relative = Path(".")
         self.entries = _safe_entries(self.root, self.relative)
         self.selected = 0
@@ -194,14 +200,15 @@ class Workbench:
 
     # ------------------------------------------------------------- drawing
     def draw(self) -> None:
-        """Render the GENESIS terminal command center."""
+        """Render the GENESIS terminal command center and its navigation."""
         c = self.c
         height, width = c.size()
         c.clear()
-        if height < 14 or width < 52:
-            c.put(0, 1, "GENESIS CORE", "accent")
-            c.put(2, 1, "Terminal too small — enlarge to at least 52x14.", "warn")
+        if height < 24 or width < 60:
+            c.put(0, 1, "◆ GENESIS CORE", "accent")
+            c.put(2, 1, "Terminal too small — enlarge to at least 60x24 for the V3 workspace.", "warn")
             c.put(4, 1, f"Current size: {width}x{height}", "dim")
+            c.put(6, 1, "You can still use the classic chat with a larger terminal.", "dim")
             c.refresh()
             return
 
@@ -213,46 +220,138 @@ class Workbench:
         main_left = sidebar + 1
         main_width = width - main_left
 
-        # Header / brand bar
         c.put(0, 1, "◆ GENESIS", "accent")
-        c.put(0, 12, "CORE  /  COMMAND CENTER", "dim")
+        c.put(0, 12, "CORE  /  TERMINAL WORKSPACE", "dim")
         status = f"{glyph} {label.upper()}  ·  {self.model_label}"
         c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
-        c.put(1, 1, f"SESSION  /  {title}"[: max(10, width - 3)], "title")
-        c.put(2, 0, "━" * (width - 1), "accent")
+        c.put(1, 1, f"PROJECT  /  {self.root.name}    SESSION  /  {title}"[:width - 3], "title")
+        tabs = [("F2", "OVERVIEW", "dashboard"), ("F3", "CHAT", "chat"),
+                ("F4", "FILES", "files"), ("F6", "MODELS", "models"), ("F7", "SETTINGS", "settings")]
+        x = 2
+        for key, name, view in tabs:
+            active = self.view == view
+            label_text = f"[{key} {name}]" if active else f" {key} {name} "
+            c.put(2, x, label_text, "accent" if active else "dim")
+            x += len(label_text) + 2
+        c.put(3, 0, "━" * (width - 1), "accent")
 
-        # Left navigation and workspace panel
-        c.put(4, 2, "WORKSPACE", "accent")
-        c.put(5, 2, "FILES & PROJECT", "dim")
+        c.put(5, 2, "PROJECT FILES", "accent")
         rel = "/" if str(self.relative) == "." else f"/{self.relative}"
-        c.put(7, 2, "▸ " + rel[: sidebar - 5], "title")
-        rows = max(1, height - 14)
+        c.put(6, 2, "▸ " + rel[:sidebar - 5], "title")
+        rows = max(1, height - 15)
         start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
         if not self.entries:
-            c.put(9, 4, "No files yet", "dim")
+            c.put(8, 4, "No files yet", "dim")
         for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
             item = self.entries[index]
             label_file = ("▸ " if item.is_dir() else "· ") + item.name
-            c.put(9 + row, 2, label_file[: sidebar - 4].ljust(sidebar - 4)
-                  if index == self.selected and self.focus == "files" else label_file[:sidebar - 4],
-                  "sel" if index == self.selected and self.focus == "files" else "plain")
-        c.put(height - 5, 2, "TAB  switch panel", "dim")
+            active = index == self.selected and (self.focus == "files" or self.view == "files")
+            c.put(8 + row, 2, label_file[:sidebar - 4].ljust(sidebar - 4) if active else label_file[:sidebar - 4],
+                  "sel" if active else "plain")
+        c.put(height - 5, 2, "TAB  switch focus", "dim")
         c.put(height - 4, 2, "F5   refresh files", "dim")
-        for y in range(3, height - 2):
+        c.put(height - 2, 2, "Ctrl+Y  copy latest reply", "dim")
+        c.put(height - 3, 2, "F2-F7 navigate", "dim")
+        for y in range(4, height - 2):
             c.put(y, sidebar, "│", "dim")
 
-        # Main conversation header and content
-        c.put(4, main_left + 2, "CONVERSATION", "accent")
-        c.put(4, max(main_left + 16, width - 24), "LIVE  ·  PRIVATE", "dim")
-        c.put(5, main_left + 1, "─" * max(1, main_width - 3), "dim")
-        self._draw_chat(main_left + 2, width - 2, height)
+        if self.view == "dashboard":
+            self._draw_dashboard(main_left + 2, width - 2, height)
+        elif self.view == "files":
+            self._draw_files_view(main_left + 2, width - 2, height)
+        else:
+            c.put(5, main_left + 2, "CONVERSATION", "accent")
+            c.put(5, max(main_left + 18, width - 24), "LIVE  ·  LOCAL-FIRST", "dim")
+            c.put(6, main_left + 1, "─" * max(1, main_width - 3), "dim")
+            self._draw_chat(main_left + 2, width - 2, height)
 
-        # Composer and footer are visually separated from the transcript.
         c.put(height - 5, main_left + 1, "─" * max(1, main_width - 3), "dim")
-        self._draw_input(width, height)
+        if self.view == "chat":
+            self._draw_input(width, height)
+        else:
+            footer = "F2 overview · F3 chat · F4 files · F6 models · F7 settings · F10 exit"
+            c.put(height - 2, main_left + 2, footer[:main_width - 4], "dim")
+            c.put(height - 1, main_left + 2, f"{self.autonomy.upper()}  ·  {self.model_label}", "dim")
         if self.modal:
             self._draw_modal(width, height)
         c.refresh()
+
+    def _draw_files_view(self, left: int, right: int, height: int) -> None:
+        """Dedicated project browser view with safe, workspace-confined navigation."""
+        c = self.c
+        width = max(20, right - left)
+        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
+        c.put(5, left, "PROJECT EXPLORER", "accent")
+        c.put(6, left, f"WORKSPACE  {self.root}", "dim")
+        c.put(7, left, f"PATH  {rel}", "title")
+        c.put(9, left, "NAME".ljust(max(24, width - 20)) + "TYPE       SIZE", "dim")
+        c.put(10, left, "─" * width, "dim")
+        rows = max(1, height - 17)
+        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
+        if not self.entries:
+            c.put(12, left + 2, "This folder is empty.", "dim")
+        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
+            item = self.entries[index]
+            is_dir = item.is_dir()
+            kind = "DIRECTORY" if is_dir else "FILE"
+            try:
+                size = "—" if is_dir else f"{item.stat().st_size:,} B"
+            except OSError:
+                size = "?"
+            name = ("▸ " if is_dir else "  ") + item.name
+            line = f"{name[:max(12, width - 22)]:<{max(12, width - 22)}} {kind:<10} {size:>8}"
+            c.put(11 + row, left, line[:width], "sel" if index == self.selected else "plain")
+        c.put(height - 6, left, "ENTER open · BACKSPACE parent · F5 refresh", "dim")
+        c.put(height - 5, left, "TAB or ESC return to chat", "dim")
+
+    def _draw_dashboard(self, left: int, right: int, height: int) -> None:
+        """Compact live overview built only from state already held by the workbench."""
+        c = self.c
+        width = max(24, right - left)
+        c.put(5, left, "MISSION CONTROL", "accent")
+        c.put(6, left, "A live snapshot of your GENESIS workspace", "dim")
+
+        message_count = len([m for m in self.messages if m.get("role") != "system"])
+        file_count = len(self.entries)
+        tool_count = len(self.events)
+        cards = [
+            ("AGENT", "RUNNING" if self.busy else "READY", self.model_label),
+            ("CONVERSATION", str(message_count), "messages in this session"),
+            ("WORKSPACE", str(file_count), "items in current folder"),
+            ("TOOLS", str(tool_count), "recent tool events"),
+        ]
+        gap = 2
+        card_w = max(12, (width - gap * 3) // 4)
+        y = 9
+        for index, (heading, value, detail) in enumerate(cards):
+            x = left + index * (card_w + gap)
+            c.put(y, x, "┌" + "─" * max(8, card_w - 2) + "┐", "dim")
+            c.put(y + 1, x, "│ " + heading[:card_w - 4].ljust(card_w - 4) + " │", "accent")
+            c.put(y + 2, x, "│ " + value[:card_w - 4].ljust(card_w - 4) + " │", "title")
+            c.put(y + 3, x, "│ " + detail[:card_w - 4].ljust(card_w - 4) + " │", "dim")
+            c.put(y + 4, x, "└" + "─" * max(8, card_w - 2) + "┘", "dim")
+
+        lower_y = 16
+        c.put(lower_y, left, "RECENT ACTIVITY", "accent")
+        recent = self.events[-5:]
+        if recent:
+            for i, event in enumerate(reversed(recent)):
+                mark, st = {"running": (G["spin"][self.tick % len(G["spin"])], "accent"),
+                            "ok": (G["check"], "ok"), "failed": (G["cross"], "err")}.get(
+                                event.get("status"), (G["skip"], "dim"))
+                elapsed = f"  {event['took']:.1f}s" if event.get("took") else ""
+                c.put(lower_y + 2 + i, left, f"{mark} {event.get('tool', 'tool')}{elapsed}"[:width], st)
+        else:
+            c.put(lower_y + 2, left, "No tool activity yet. Ask GENESIS to inspect or build something.", "dim")
+
+        c.put(lower_y + 8, left, "QUICK ACTIONS", "accent")
+        actions = [("F3", "Open conversation"), ("F4", "Browse project files"),
+                   ("F6", "Manage local models"), ("F7", "Configure GENESIS")]
+        for i, (key, action) in enumerate(actions):
+            col = i % 2
+            row = i // 2
+            x = left + col * max(24, width // 2)
+            c.put(lower_y + 10 + row, x, f"[{key}] {action}"[:max(12, width // 2 - 2)], "plain")
 
     def _mood_view(self, mood: str) -> tuple[str, str, str]:
         spin = G["spin"][self.tick % len(G["spin"])]
@@ -690,7 +789,16 @@ class Workbench:
         elif name == "/sessions":
             self.open_sessions()
         elif name == "/files":
-            self.focus = "files"
+            self.view, self.focus = "files", "files"
+        elif name == "/dashboard":
+            self.view, self.focus = "dashboard", "input"
+        elif name == "/chat":
+            self.view, self.focus = "chat", "input"
+        elif name == "/models":
+            self.view, self.focus = "chat", "input"
+            self.open_settings()
+            self.modal["page"], self.modal["selected"] = "models", 0
+            self._refresh_settings_modal()
         elif name in {"/settings", "/setting"}:
             self.open_settings()
         elif name in {"/quit", "/exit"}:
@@ -717,15 +825,36 @@ class Workbench:
                 self.quit = True
         elif key == "f1":
             self.open_help()
+        elif key == "ctrl-y" and self.view == "chat":
+            self.copy_latest_reply()
+        elif key in {"f2", "f3", "f4", "f6", "f7"}:
+            if key == "f2":
+                self.view, self.focus = "dashboard", "input"
+            elif key == "f3":
+                self.view, self.focus = "chat", "input"
+            elif key == "f4":
+                self.view, self.focus = "files", "files"
+            elif key == "f6":
+                self.view, self.focus = "chat", "input"
+                self.open_settings()
+                self.modal["page"], self.modal["selected"] = "models", 0
+                self._refresh_settings_modal()
+            elif key == "f7":
+                self.view, self.focus = "chat", "input"
+                self.open_settings()
         elif key == "esc":
             if self.busy:
                 self.cancel.set()
             elif self.focus == "files":
                 self.focus = "input"
+                if self.view == "files":
+                    self.view = "chat"
             else:
                 self.draft, self.cursor = "", 0
         elif key == "tab":
-            if self.draft.startswith("/") and self._slash_matches():
+            if self.view == "files" and self.focus == "files":
+                self.view, self.focus = "chat", "input"
+            elif self.draft.startswith("/") and self._slash_matches():
                 matches = self._slash_matches()
                 self.draft = matches[self.slash_index % len(matches)][0] + " "
                 self.cursor = len(self.draft)
@@ -747,6 +876,25 @@ class Workbench:
             self._handle_files(key)
         else:
             self._handle_input(key)
+
+    def copy_latest_reply(self) -> None:
+        """Copy the latest assistant response through terminal OSC 52 clipboard support."""
+        content = next(
+            (str(message.get("content", "")) for message in reversed(self.messages)
+             if str(message.get("role", "")).lower() == "assistant"),
+            "",
+        )
+        if not content:
+            self.toast("No GENESIS response to copy")
+            return
+        # Keep OSC 52 within conservative terminal clipboard limits.
+        payload = content.encode("utf-8")[:100_000]
+        encoded = base64.b64encode(payload).decode("ascii")
+        try:
+            os.write(1, ("\x1b]52;c;" + encoded + "\x07").encode("ascii"))
+            self.toast("Reply sent to terminal clipboard · Ctrl+Shift+V to paste")
+        except OSError:
+            self.toast("Clipboard unavailable · use terminal text selection")
 
     def _handle_files(self, key: str) -> None:
         if key in {"up", "k"}:
