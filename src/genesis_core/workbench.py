@@ -891,7 +891,7 @@ class Workbench:
         payload = content.encode("utf-8")[:100_000]
         encoded = base64.b64encode(payload).decode("ascii")
         try:
-            os.write(1, ("\\x1b]52;c;" + encoded + "\\x07").encode("ascii"))
+            os.write(1, ("\x1b]52;c;" + encoded + "\x07").encode("ascii"))
             self.toast("Reply sent to terminal clipboard · Ctrl+Shift+V to paste")
         except OSError:
             self.toast("Clipboard unavailable · use terminal text selection")
