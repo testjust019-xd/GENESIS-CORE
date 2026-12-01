@@ -334,3 +334,22 @@ def test_v3_files_tab_opens_dedicated_project_explorer(env):
     assert wb.view == "files"
     assert canvas.seen("PROJECT EXPLORER")
     assert canvas.seen("readme.md")
+
+
+
+def test_v3_copy_latest_reply_uses_terminal_clipboard(env, monkeypatch):
+    import base64
+    import genesis_core.workbench as workbench_module
+
+    wb, _ = make(env, [])
+    wb.messages = [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "Here is the answer."},
+    ]
+    written = []
+    monkeypatch.setattr(workbench_module.os, "write", lambda fd, data: written.append((fd, data)) or len(data))
+    wb.copy_latest_reply()
+    assert written and written[0][0] == 1
+    sequence = written[0][1].decode("ascii")
+    encoded = sequence.removeprefix("\\x1b]52;c;").removesuffix("\\x07")
+    assert base64.b64decode(encoded).decode("utf-8") == "Here is the answer."
