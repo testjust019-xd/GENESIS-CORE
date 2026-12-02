@@ -55,6 +55,7 @@ class CursesCanvas(Canvas):
         self.screen = screen
         curses.curs_set(0)
         screen.keypad(True)
+        self._pending: list[Any] = []
         try:
             # Enable mouse reporting so the scroll wheel works in browser terminals
             # (Codespace, VS Code) where PgUp/PgDn are intercepted by the browser.
@@ -75,6 +76,35 @@ class CursesCanvas(Canvas):
         except curses.error:
             for name in ("accent", "ok", "warn", "err"):
                 self.styles[name] = curses.A_BOLD
+        self._init_panel_styles()
+
+    def _init_panel_styles(self) -> None:
+        """Shaded input box on 256-colour terminals; plain styles everywhere else."""
+        fallback = {"panel": "plain", "panel_dim": "dim", "panel_accent": "accent"}
+        for name, base in fallback.items():
+            self.styles[name] = self.styles.get(base, 0)
+        try:
+            if curses.COLORS < 256:
+                return
+            for index, (name, colour) in enumerate((("panel", 253), ("panel_dim", 245), ("panel_accent", 80)), 10):
+                curses.init_pair(index, colour, 235)
+                self.styles[name] = curses.color_pair(index)
+        except (curses.error, AttributeError):
+            pass
+
+    def set_paste(self, enabled: bool) -> None:
+        """Bracketed paste: the terminal marks pasted text so newlines in it do not send."""
+        try:
+            os.write(1, b"\x1b[?2004h" if enabled else b"\x1b[?2004l")
+        except OSError:
+            pass
+
+    def set_mouse(self, enabled: bool) -> None:
+        """Mouse reporting gives wheel scrolling; turning it off restores drag-to-select."""
+        try:
+            curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION if enabled else 0)
+        except curses.error:
+            pass
 
     def size(self) -> tuple[int, int]:
         return self.screen.getmaxyx()
@@ -95,13 +125,53 @@ class CursesCanvas(Canvas):
     def refresh(self) -> None:
         self.screen.refresh()
 
-    def key(self, timeout_ms: int = 100) -> str | None:
+    def _read(self, timeout_ms: int) -> Any:
+        if self._pending:
+            return self._pending.pop(0)
         self.screen.timeout(timeout_ms)
         try:
-            code = self.screen.get_wch()
+            return self.screen.get_wch()
+        except curses.error:
+            return None
+
+    def _escape(self) -> str:
+        """Tell a lone Esc apart from Alt+Enter and a bracketed paste."""
+        seen: list[Any] = []
+        for expected in "[200~":
+            code = self._read(30)
+            if code is not None:
+                seen.append(code)
+            if not seen[1:] and code in ("\n", "\r"):
+                return "alt-enter"
+            if code != expected:
+                self._pending = seen + self._pending
+                return "esc"
+        text: list[str] = []
+        end = "\x1b[201~"
+        tail = ""
+        while True:
+            code = self._read(500)
+            if code is None:  # the terminal never closed the paste: keep what arrived
+                break
+            if code == curses.KEY_ENTER:
+                code = "\n"
+            if not isinstance(code, str):
+                continue
+            text.append(code)
+            tail = (tail + code)[-len(end):]
+            if tail == end:
+                del text[-len(end):]
+                break
+        return "paste:" + "".join(text)
+
+    def key(self, timeout_ms: int = 100) -> str | None:
+        try:
+            code = self._read(timeout_ms)
+            if code == "\x1b":
+                return self._escape()
         except KeyboardInterrupt:
             return "ctrl-c"
-        except curses.error:
+        if code is None:
             return None
         if code == curses.KEY_MOUSE:
             try:

@@ -60,6 +60,8 @@ def _safe_entries(workspace: Path, relative: Path) -> list[Path]:
 # ---------------------------------------------------------------------------
 import difflib
 import json
+import shutil
+import subprocess
 import threading
 import time
 
@@ -70,6 +72,10 @@ COMMANDS = (
     ("/new", "Start a new conversation"),
     ("/sessions", "Switch to an earlier conversation"),
     ("/files", "Focus the workspace files"),
+    ("/copy", "Copy the last reply (/copy code: last code block)"),
+    ("/paste", "Paste from the device clipboard"),
+    ("/sidebar", "Show or hide the side panel"),
+    ("/mouse", "Toggle wheel scrolling / mouse selection"),
     ("/dashboard", "Open the live dashboard"),
     ("/chat", "Return to the conversation"),
     ("/models", "Open the model manager"),
@@ -78,6 +84,59 @@ COMMANDS = (
     ("/quit", "Leave the workbench"),
 )
 MAX_PREVIEW_BYTES = 256 * 1024
+MAX_DRAFT = 100_000
+SIDEBAR_MIN_WIDTH = 100
+LOGO = (
+    "█▀▀ █▀▀ █▄ █ █▀▀ █▀▀ █ █▀▀",
+    "█▄█ ██▄ █ ▀█ ██▄ ▄▄█ █ ▄▄█",
+)
+
+
+def layout_draft(draft: str, cursor: int, width: int) -> tuple[list[str], int, int]:
+    """Wrap the message being typed; return its rows and the cursor's (row, column)."""
+    width = max(1, width)
+    rows: list[str] = []
+    at_row = at_col = 0
+    start = 0
+    for line in draft.split("\n"):
+        chunks = [line[i:i + width] for i in range(0, len(line), width)] or [""]
+        if start <= cursor <= start + len(line):
+            offset = cursor - start
+            if offset == len(line) and offset and offset % width == 0:
+                chunks.append("")
+            at_row, at_col = len(rows) + offset // width, offset % width
+        rows.extend(chunks)
+        start += len(line) + 1
+    return rows, at_row, at_col
+
+
+def last_code_block(text: str) -> str:
+    """Body of the last fenced code block in ``text`` ('' when there is none)."""
+    blocks: list[str] = []
+    current: list[str] | None = None
+    for line in text.replace("\r", "").split("\n"):
+        if line.strip().startswith("```"):
+            if current is None:
+                current = []
+            else:
+                blocks.append("\n".join(current))
+                current = None
+        elif current is not None:
+            current.append(line)
+    return blocks[-1] if blocks else ""
+
+
+def _clipboard_command(action: str) -> list[str] | None:
+    """The device clipboard tool for ``action`` ('copy' or 'paste'), if one is usable."""
+    if shutil.which(f"termux-clipboard-{'set' if action == 'copy' else 'get'}"):
+        return [f"termux-clipboard-{'set' if action == 'copy' else 'get'}"]
+    if shutil.which("pbcopy"):
+        return ["pbcopy" if action == "copy" else "pbpaste"]
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        return ["wl-copy"] if action == "copy" else ["wl-paste", "--no-newline"]
+    if os.environ.get("DISPLAY") and shutil.which("xclip"):
+        return ["xclip", "-selection", "clipboard", "-i" if action == "copy" else "-o"]
+    return None
 
 
 class Cancelled(Exception):
@@ -93,7 +152,8 @@ def styled_lines(messages: list[dict[str, Any]], width: int, live: str | None = 
         items = items + [{"role": "assistant", "content": live}]
     for message in items:
         user = str(message.get("role", "")).lower() == "user"
-        out.append((f"{G['dot']} you" if user else f"{G['dot']} genesis", "accent" if user else "title"))
+        bar = "┃ " if user else "  "
+        out.append((bar + "you" if user else f"{G['dot']} genesis", "accent" if user else "title"))
         in_code = False
         for raw in str(message.get("content", "")).replace("\r", "").split("\n"):
             stripped = raw.strip()
@@ -105,7 +165,7 @@ def styled_lines(messages: list[dict[str, Any]], width: int, live: str | None = 
             if in_code:
                 for part in textwrap.wrap(raw, width - 6, replace_whitespace=False, drop_whitespace=False,
                                           break_long_words=True) or [""]:
-                    out.append(("  │ " + part, "code"))
+                    out.append(("    " + part, "code"))
                 continue
             style = "plain"
             text = raw
@@ -116,7 +176,7 @@ def styled_lines(messages: list[dict[str, Any]], width: int, live: str | None = 
             elif stripped.startswith(("- ", "* ")):
                 text = "• " + stripped[2:]
             for part in textwrap.wrap(text, width - 2, break_long_words=True, break_on_hyphens=False) or [""]:
-                out.append(("  " + part, style))
+                out.append((bar + part, style))
         out.append(("", "plain"))
     return out
 
@@ -178,6 +238,8 @@ class Workbench:
         self.modal: dict[str, Any] | None = None
         self.always: set[str] = set()
         self.slash_index = 0
+        self.sidebar = True
+        self.mouse = True
         self.quit = False
         self.starting = False
         self.model_ok = on_model_ready is None
@@ -200,81 +262,119 @@ class Workbench:
 
     # ------------------------------------------------------------- drawing
     def draw(self) -> None:
-        """Render the GENESIS terminal command center and its navigation."""
+        """Render a quiet, conversation-first screen that also fits a phone."""
         c = self.c
         height, width = c.size()
         c.clear()
-        if height < 24 or width < 60:
-            c.put(0, 1, "◆ GENESIS CORE", "accent")
-            c.put(2, 1, "Terminal too small — enlarge to at least 60x24 for the V3 workspace.", "warn")
-            c.put(4, 1, f"Current size: {width}x{height}", "dim")
-            c.put(6, 1, "You can still use the classic chat with a larger terminal.", "dim")
+        if height < 12 or width < 32:
+            c.put(0, 0, "◆ GENESIS", "accent")
+            c.put(2, 0, "Please enlarge"[:width], "warn")
+            c.put(3, 0, "the terminal (32x12).", "warn")
+            c.put(5, 0, f"Now: {width}x{height}", "dim")
             c.refresh()
             return
 
         self.tick += 1
-        glyph, label, style = self._mood_view(self.current_mood())
-        session = self.store.get_session(self.session_id) or {}
-        title = session.get("title", "New conversation")
-        sidebar = min(29, max(24, width // 5))
-        main_left = sidebar + 1
-        main_width = width - main_left
-
-        c.put(0, 1, "◆ GENESIS", "accent")
-        c.put(0, 12, "CORE  /  TERMINAL WORKSPACE", "dim")
-        status = f"{glyph} {label.upper()}  ·  {self.model_label}"
-        c.put(0, max(main_left + 1, width - len(status) - 2), status, style)
-        c.put(1, 1, f"PROJECT  /  {self.root.name}    SESSION  /  {title}"[:width - 3], "title")
-        tabs = [("F2", "OVERVIEW", "dashboard"), ("F3", "CHAT", "chat"),
-                ("F4", "FILES", "files"), ("F6", "MODELS", "models"), ("F7", "SETTINGS", "settings")]
-        x = 2
-        for key, name, view in tabs:
-            active = self.view == view
-            label_text = f"[{key} {name}]" if active else f" {key} {name} "
-            c.put(2, x, label_text, "accent" if active else "dim")
-            x += len(label_text) + 2
-        c.put(3, 0, "━" * (width - 1), "accent")
-
-        c.put(5, 2, "PROJECT FILES", "accent")
-        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
-        c.put(6, 2, "▸ " + rel[:sidebar - 5], "title")
-        rows = max(1, height - 15)
-        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
-        if not self.entries:
-            c.put(8, 4, "No files yet", "dim")
-        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
-            item = self.entries[index]
-            label_file = ("▸ " if item.is_dir() else "· ") + item.name
-            active = index == self.selected and (self.focus == "files" or self.view == "files")
-            c.put(8 + row, 2, label_file[:sidebar - 4].ljust(sidebar - 4) if active else label_file[:sidebar - 4],
-                  "sel" if active else "plain")
-        c.put(height - 5, 2, "TAB  switch focus", "dim")
-        c.put(height - 4, 2, "F5   refresh files", "dim")
-        c.put(height - 2, 2, "Ctrl+Y  copy latest reply", "dim")
-        c.put(height - 3, 2, "F2-F7 navigate", "dim")
-        for y in range(4, height - 2):
-            c.put(y, sidebar, "│", "dim")
-
-        if self.view == "dashboard":
-            self._draw_dashboard(main_left + 2, width - 2, height)
-        elif self.view == "files":
-            self._draw_files_view(main_left + 2, width - 2, height)
+        side = 30 if self.sidebar and self.view == "chat" and width >= SIDEBAR_MIN_WIDTH else 0
+        main = width - side
+        home = (self.view == "chat" and not self.messages and not self.busy
+                and self.live is None and not self.error)
+        if home:
+            self._draw_home(main, height)
         else:
-            c.put(5, main_left + 2, "CONVERSATION", "accent")
-            c.put(5, max(main_left + 18, width - 24), "LIVE  ·  LOCAL-FIRST", "dim")
-            c.put(6, main_left + 1, "─" * max(1, main_width - 3), "dim")
-            self._draw_chat(main_left + 2, width - 2, height)
-
-        c.put(height - 5, main_left + 1, "─" * max(1, main_width - 3), "dim")
-        if self.view == "chat":
-            self._draw_input(width, height)
-        else:
-            footer = "F2 overview · F3 chat · F4 files · F6 models · F7 settings · F10 exit"
-            c.put(height - 2, main_left + 2, footer[:main_width - 4], "dim")
-            c.put(height - 1, main_left + 2, f"{self.autonomy.upper()}  ·  {self.model_label}", "dim")
+            self._draw_header(main)
+            if self.view == "dashboard":
+                self._draw_dashboard(2, width - 2, height)
+            elif self.view == "files":
+                self._draw_files_view(2, width - 2, height)
+            else:
+                box = self._input_height(main - 4, height)
+                top = height - 1 - box
+                self._draw_chat(1, main - 1, top)
+                self._draw_input(2, top, main - 4, box)
+        if side:
+            self._draw_sidebar(main, side, height)
+        self._draw_status(width, height)
         if self.modal:
             self._draw_modal(width, height)
         c.refresh()
+
+    def _title(self) -> str:
+        return (self.store.get_session(self.session_id) or {}).get("title", "New conversation")
+
+    def _draw_header(self, width: int) -> None:
+        c = self.c
+        glyph, label, style = self._mood_view(self.current_mood())
+        status = f"{glyph} {label}"[: max(0, width - 14)]
+        c.put(0, 2, "◆ " + self._title()[: max(0, width - len(status) - 8)], "title")
+        c.put(0, max(2, width - len(status) - 2), status, style)
+        c.put(1, 1, "─" * (width - 2), "dim")
+
+    def _draw_home(self, width: int, height: int) -> None:
+        """Start screen: logo and message box in the middle."""
+        from genesis_core.app import UTF8, draw_orb
+
+        c = self.c
+        box_w = min(width - 4, 74)
+        box = self._input_height(box_w, height)
+        logo = LOGO if UTF8 else ("G E N E S I S",)
+        orb = height >= 24
+        block = (5 if orb else 0) + len(logo) + 3 + box + 2
+        top = max(0, (height - 1 - block) // 2)
+
+        def centred(row: int, text: str, style: str) -> None:
+            c.put(row, max(0, (width - len(text)) // 2), text[:width], style)
+
+        if orb:
+            draw_orb(c, top, width // 2, self.tick // 2, "idle")
+            top += 5
+        for index, line in enumerate(logo):
+            centred(top + index, line, "accent")
+        top += len(logo) + 1
+        centred(top, "What are we working on?", "title")
+        top += 2
+        self._draw_input((width - box_w) // 2, top, box_w, box)
+        below = top + box + 1
+        if below < height - 1 and not self.draft:
+            centred(below, "/ commands   Tab files   F1 help", "dim")
+        if self.toast_text and self.clock() < self.toast_until and below + 1 < height - 1:
+            centred(below + 1, self.toast_text, "warn")
+
+    def _draw_sidebar(self, left: int, width: int, height: int) -> None:
+        c = self.c
+        for y in range(height - 1):
+            c.put(y, left, "│", "dim")
+        x, room = left + 2, width - 3
+        c.put(0, x, "SESSION", "accent")
+        c.put(1, x, self._title()[:room], "plain")
+        c.put(3, x, "MODEL", "accent")
+        c.put(4, x, self.model_label[:room], "plain")
+        c.put(5, x, f"autonomy: {self.autonomy}"[:room], "dim")
+        rel = "/" if str(self.relative) == "." else f"/{self.relative}"
+        c.put(7, x, f"FILES {rel}"[:room], "accent")
+        rows = max(1, height - 10)
+        start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
+        if not self.entries:
+            c.put(8, x, "No files yet", "dim")
+        for row, index in enumerate(range(start, min(len(self.entries), start + rows))):
+            item = self.entries[index]
+            name = (("▸ " if item.is_dir() else "  ") + item.name)[:room]
+            active = index == self.selected and self.focus == "files"
+            c.put(8 + row, x, name.ljust(room) if active else name, "sel" if active else "plain")
+
+    def _draw_status(self, width: int, height: int) -> None:
+        c = self.c
+        left = f" {self.root.name}"
+        if self.busy:
+            hint = "Esc stop"
+        elif self.view == "files":
+            hint = "Enter open · Esc back"
+        elif self.view == "dashboard":
+            hint = "/chat back · F10 exit"
+        else:
+            hint = "Ctrl+Y copy · F10 exit" if self.messages else "F10 exit"
+        c.put(height - 1, 0, left[: max(0, width - len(hint) - 3)], "dim")
+        c.put(height - 1, max(0, width - len(hint) - 2), hint[: width - 1], "dim")
 
     def _draw_files_view(self, left: int, right: int, height: int) -> None:
         """Dedicated project browser view with safe, workspace-confined navigation."""
@@ -282,11 +382,11 @@ class Workbench:
         width = max(20, right - left)
         rel = "/" if str(self.relative) == "." else f"/{self.relative}"
         c.put(5, left, "PROJECT EXPLORER", "accent")
-        c.put(6, left, f"WORKSPACE  {self.root}", "dim")
-        c.put(7, left, f"PATH  {rel}", "title")
-        c.put(9, left, "NAME".ljust(max(24, width - 20)) + "TYPE       SIZE", "dim")
+        c.put(6, left, f"WORKSPACE  {self.root}"[:width], "dim")
+        c.put(7, left, f"PATH  {rel}"[:width], "title")
+        c.put(9, left, ("NAME".ljust(max(12, width - 22)) + " TYPE           SIZE")[:width], "dim")
         c.put(10, left, "─" * width, "dim")
-        rows = max(1, height - 17)
+        rows = max(1, height - 14)
         start = max(0, min(self.selected - rows + 1, max(0, len(self.entries) - rows)))
         if not self.entries:
             c.put(12, left + 2, "This folder is empty.", "dim")
@@ -301,8 +401,7 @@ class Workbench:
             name = ("▸ " if is_dir else "  ") + item.name
             line = f"{name[:max(12, width - 22)]:<{max(12, width - 22)}} {kind:<10} {size:>8}"
             c.put(11 + row, left, line[:width], "sel" if index == self.selected else "plain")
-        c.put(height - 6, left, "ENTER open · BACKSPACE parent · F5 refresh", "dim")
-        c.put(height - 5, left, "TAB or ESC return to chat", "dim")
+        c.put(height - 2, left, "Enter open · Backspace parent · F5"[:width], "dim")
 
     def _draw_dashboard(self, left: int, right: int, height: int) -> None:
         """Compact live overview built only from state already held by the workbench."""
@@ -321,20 +420,23 @@ class Workbench:
             ("TOOLS", str(tool_count), "recent tool events"),
         ]
         gap = 2
-        card_w = max(12, (width - gap * 3) // 4)
-        y = 9
+        columns = 4 if width >= 76 else 2
+        card_w = max(12, (width - gap * (columns - 1)) // columns)
         for index, (heading, value, detail) in enumerate(cards):
-            x = left + index * (card_w + gap)
-            c.put(y, x, "┌" + "─" * max(8, card_w - 2) + "┐", "dim")
-            c.put(y + 1, x, "│ " + heading[:card_w - 4].ljust(card_w - 4) + " │", "accent")
-            c.put(y + 2, x, "│ " + value[:card_w - 4].ljust(card_w - 4) + " │", "title")
-            c.put(y + 3, x, "│ " + detail[:card_w - 4].ljust(card_w - 4) + " │", "dim")
-            c.put(y + 4, x, "└" + "─" * max(8, card_w - 2) + "┘", "dim")
+            x = left + (index % columns) * (card_w + gap)
+            y = 8 + (index // columns) * 5
+            c.put(y, x, "┌" + "─" * (card_w - 2) + "┐", "dim")
+            for row, (text, style) in enumerate(((heading, "accent"), (value, "title"), (detail, "dim")), 1):
+                c.put(y + row, x, "│ " + text[:card_w - 4].ljust(card_w - 4) + " │", style)
+            c.put(y + 4, x, "└" + "─" * (card_w - 2) + "┘", "dim")
 
-        lower_y = 16
+        lower_y = 8 + ((len(cards) - 1) // columns + 1) * 5 + 1
         c.put(lower_y, left, "RECENT ACTIVITY", "accent")
         recent = self.events[-5:]
+        if lower_y + 2 >= height - 1:
+            return
         if recent:
+            recent = recent[-max(1, height - lower_y - 3):]
             for i, event in enumerate(reversed(recent)):
                 mark, st = {"running": (G["spin"][self.tick % len(G["spin"])], "accent"),
                             "ok": (G["check"], "ok"), "failed": (G["cross"], "err")}.get(
@@ -342,8 +444,10 @@ class Workbench:
                 elapsed = f"  {event['took']:.1f}s" if event.get("took") else ""
                 c.put(lower_y + 2 + i, left, f"{mark} {event.get('tool', 'tool')}{elapsed}"[:width], st)
         else:
-            c.put(lower_y + 2, left, "No tool activity yet. Ask GENESIS to inspect or build something.", "dim")
+            c.put(lower_y + 2, left, "No tool activity yet."[:width], "dim")
 
+        if lower_y + 12 >= height - 1:
+            return  # short screen: the commands stay reachable with "/"
         c.put(lower_y + 8, left, "QUICK ACTIONS", "accent")
         actions = [("F3", "Open conversation"), ("F4", "Browse project files"),
                    ("F6", "Manage local models"), ("F7", "Configure GENESIS")]
@@ -371,14 +475,14 @@ class Workbench:
         """Legacy entry point retained for integrations; draw() owns the sidebar."""
         return
 
-    def _draw_chat(self, left: int, width: int, height: int) -> None:
+    def _draw_chat(self, left: int, right: int, bottom: int) -> None:
         c = self.c
-        area_w = width - left - 2
-        area_h = height - 11
+        area_w = right - left - 1
+        first = 2
+        area_h = max(1, bottom - first - 1)
         with self.lock:
             lines = styled_lines(self.messages, area_w, self.live)
             if self.events:
-                lines.append(("", "plain"))
                 for event in self.events[-6:]:
                     mark, st = {"running": (G["spin"][self.tick % len(G["spin"])], "accent"), "ok": (G["check"], "ok"),
                                 "failed": (G["cross"], "err")}.get(event["status"], (G["skip"], "dim"))
@@ -389,65 +493,56 @@ class Workbench:
                 lines.extend(("  " + part, "err") for part in wrap(self.error, max(10, area_w - 2)))
             if self.busy and self.live is None and not self.events:
                 lines.append(("  " + G["spin"][self.tick % len(G["spin"])] + " thinking…", "accent"))
-        if not self.messages and not self.busy and self.live is None and not self.error:
-            self._draw_empty(left, width, height)
-            return
         max_scroll = max(0, len(lines) - area_h)
         self.scroll = min(max_scroll, max(0, self.scroll))
         end = len(lines) - self.scroll
         for offset, (text, style) in enumerate(lines[max(0, end - area_h):end]):
-            c.put(6 + offset, left, text[:area_w], style)
-        if self.scroll:
-            c.put(6, width - 12, "↓ PgDn", "dim")
-
-    def _draw_empty(self, left: int, width: int, height: int) -> None:
-        from genesis_core.app import draw_orb
-
-        centre = left + (width - left) // 2
-        top = max(6, (height - 15) // 2)
-        draw_orb(self.c, top, centre, self.tick // 2, "idle" if not self.busy else "work")
-        lines = [
-            ("WELCOME TO GENESIS", "accent"),
-            ("What are we working on?", "title"),
-            ("Your local intelligence workspace", "dim"),
-            ("", "plain"),
-            ("Ask a question  ·  Plan a mission  ·  Build something", "dim"),
-            ("Type /help to explore commands", "dim"),
-        ]
-        for index, (text, style) in enumerate(lines):
-            self.c.put(top + 6 + index, max(left, centre - len(text) // 2), text, style)
-
-    def _draw_input(self, width: int, height: int) -> None:
-        c = self.c
+            c.put(first + offset, left, text[:area_w], style)
         if self.toast_text and self.clock() < self.toast_until:
-            c.put(height - 6, max(1, width - len(self.toast_text) - 4), " " + self.toast_text + " ", "warn")
-        lines = (self.draft + " ").split("\n")
-        show = lines[-2:]
-        row = height - 4
-        focus = self.focus == "input" and not self.modal
-        before = self.draft[: self.cursor]
-        cursor_line = before.count("\n")
-        cursor_col = len(before) - (before.rfind("\n") + 1)
-        offset = max(0, len(lines) - 2)
-        c.put(height - 3, 2, "✦ MESSAGE", "accent")
-        c.put(height - 3, max(2, width - 19), "ENTER  SEND", "dim")
-        for index, text in enumerate(show):
-            prefix = "› " if index + offset == 0 else "  "
-            c.put(row + index, 2, prefix + text.rstrip("\n")[: width - 6], "plain")
-            if focus and index + offset == cursor_line and (self.tick // 5) % 2 == 0:
-                c.put(row + index, 4 + min(cursor_col, width - 8),
-                      (text + " ")[cursor_col] if cursor_col < len(text) + 1 else " ", "sel")
-        if self.draft.startswith("/") and "\n" not in self.draft and focus:
+            note = f" {self.toast_text} "[:area_w]
+            c.put(bottom - 1, max(0, right - len(note) - 1), note, "warn")
+        elif self.scroll:
+            c.put(bottom - 1, max(0, right - 9), "↓ PgDn", "dim")
+
+    def _input_height(self, width: int, height: int) -> int:
+        """Rows of the message box: it grows with the text, up to a third of the screen."""
+        rows = layout_draft(self.draft, self.cursor, width - 5)[0]
+        return min(len(rows), max(1, min(8, height // 3))) + 3
+
+    def _draw_input(self, left: int, top: int, width: int, box: int) -> None:
+        c = self.c
+        text_w = width - 5
+        rows, cursor_row, cursor_col = layout_draft(self.draft, self.cursor, text_w)
+        visible = box - 3
+        offset = max(0, min(cursor_row - visible + 1, len(rows) - visible))
+        for y in range(box):
+            c.put(top + y, left, "┃", "accent")
+            c.put(top + y, left + 1, " " * (width - 1), "panel")
+        if not self.draft:
+            c.put(top + 1, left + 3, "Ask anything…"[:text_w], "panel_dim")
+        for index, text in enumerate(rows[offset:offset + visible]):
+            c.put(top + 1 + index, left + 3, text, "panel")
+        if self.focus == "input" and not self.modal and (self.tick // 5) % 2 == 0:
+            under = (rows[cursor_row] + " ")[cursor_col]
+            if self.draft or under != " ":
+                c.put(top + 1 + cursor_row - offset, left + 3 + cursor_col, under, "sel")
+            else:
+                c.put(top + 1, left + 2, "▏", "panel_accent")
+        mode = self.autonomy.capitalize()
+        c.put(top + box - 1, left + 3, mode, "panel_accent")
+        c.put(top + box - 1, left + 4 + len(mode), f"· {self.model_label}"[: max(0, width - len(mode) - 6)], "panel_dim")
+        if len(rows) > visible:
+            count = f"{len(rows)} lines"
+            c.put(top, left + width - len(count) - 2, count, "panel_dim")
+        if self.draft.startswith("/") and "\n" not in self.draft and self.focus == "input":
             matches = self._slash_matches()
-            for index, (name, desc) in enumerate(matches):
-                text = f" {name:<10} {desc}"
-                c.put(height - 6 - len(matches) + index, 2, text[: width - 5].ljust(min(width - 5, 54)),
-                      "sel" if index == self.slash_index % max(1, len(matches)) else "plain")
-        status = f"● {self.autonomy.upper()}   {self.model_label if hasattr(self, 'model_label') else self.root.name}"
-        hint = "ESC stop · TAB files · F1 help · F10 exit" if self.busy else "TAB files · / commands · F1 help · F10 exit"
-        c.put(height - 1, 2, status[: max(0, width - 4)], "dim")
-        if len(status) + len(hint) + 6 < width:
-            c.put(height - 1, width - len(hint) - 2, hint, "dim")
+            if matches:
+                room = max(1, min(len(matches), top - 1, 8))
+                chosen = self.slash_index % len(matches)
+                start = max(0, min(chosen - room + 1, len(matches) - room))
+                for row, (name, desc) in enumerate(matches[start:start + room]):
+                    text = f" {name:<11} {desc}"[:width].ljust(width)
+                    c.put(top - room + row, left, text, "sel" if start + row == chosen else "panel")
 
     def _slash_matches(self) -> list[tuple[str, str]]:
         word = self.draft.split(" ")[0].lower()
@@ -493,7 +588,8 @@ class Workbench:
 
     def open_help(self) -> None:
         keys = [("Enter", "send"), ("\\ then Enter", "new line in the message"), ("Esc", "stop GENESIS / clear the draft"),
-                ("Tab", "switch between chat and files"), ("PgUp / PgDn", "scroll the chat"),
+                ("Alt+Enter", "new line too"), ("Tab", "switch between chat and files"),
+                ("Ctrl+B", "side panel"), ("Ctrl+P", "command list"), ("Ctrl+Y", "copy the last reply"), ("PgUp / PgDn", "scroll the chat"),
                 ("↑ ↓", "message history (input) or file list"), ("F5", "refresh files"), ("F10", "leave")]
         lines = [(f"{key:<16}{what}", "plain") for key, what in keys] + [("", "plain")]
         lines += [(f"{name:<12}{desc}", "plain") for name, desc in COMMANDS]
@@ -790,6 +886,16 @@ class Workbench:
             self.open_sessions()
         elif name == "/files":
             self.view, self.focus = "files", "files"
+        elif name == "/copy":
+            self.copy_latest_reply(code_only=text.split()[1:2] == ["code"])
+        elif name == "/paste":
+            self.paste_from_device()
+        elif name == "/sidebar":
+            self.toggle_sidebar()
+        elif name == "/mouse":
+            self.mouse = not self.mouse
+            getattr(self.c, "set_mouse", lambda _: None)(self.mouse)
+            self.toast("Wheel scrolling on" if self.mouse else "Mouse selection on · PgUp/PgDn scroll")
         elif name == "/dashboard":
             self.view, self.focus = "dashboard", "input"
         elif name == "/chat":
@@ -810,8 +916,42 @@ class Workbench:
         self.draft = self.draft[: self.cursor] + text + self.draft[self.cursor:]
         self.cursor += len(text)
 
+    def paste(self, text: str) -> None:
+        """Insert pasted text as is: its line breaks never send the message."""
+        text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+        text = "".join(ch for ch in text if ch == "\n" or ch.isprintable())
+        room = MAX_DRAFT - len(self.draft)
+        if len(text) > room:
+            self.toast("Paste shortened: message too long")
+        self.view, self.focus = "chat", "input"
+        self.insert(text[:max(0, room)])
+
+    def paste_from_device(self) -> None:
+        command = _clipboard_command("paste")
+        if command is None:
+            self.toast("No clipboard tool · use your terminal's Paste")
+            return
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=5, check=True)
+        except (OSError, subprocess.SubprocessError):
+            self.toast("Clipboard unavailable · use your terminal's Paste")
+            return
+        self.paste(result.stdout.decode("utf-8", "replace"))
+
+    def toggle_sidebar(self) -> None:
+        if self.c.size()[1] < SIDEBAR_MIN_WIDTH:
+            self.toast("Screen too narrow for the side panel · use /files")
+            return
+        self.sidebar = not self.sidebar
+        if not self.sidebar:
+            self.focus = "input"
+
     def handle(self, key: str | None) -> None:
         if key is None or key == "resize":
+            return
+        if key.startswith("paste:"):
+            if not self.modal:
+                self.paste(key[6:])
             return
         if self.modal:
             self._handle_modal(key)
@@ -825,6 +965,11 @@ class Workbench:
                 self.quit = True
         elif key == "f1":
             self.open_help()
+        elif key == "ctrl-b":
+            self.toggle_sidebar()
+        elif key == "ctrl-p":
+            self.view, self.focus = "chat", "input"
+            self.draft, self.cursor, self.slash_index = "/", 1, 0
         elif key == "ctrl-y" and self.view == "chat":
             self.copy_latest_reply()
         elif key in {"f2", "f3", "f4", "f6", "f7"}:
@@ -858,8 +1003,12 @@ class Workbench:
                 matches = self._slash_matches()
                 self.draft = matches[self.slash_index % len(matches)][0] + " "
                 self.cursor = len(self.draft)
+            elif self.focus == "files":
+                self.focus = "input"
             else:
-                self.focus = "files" if self.focus == "input" else "input"
+                self.focus = "files"
+                if not (self.sidebar and self.messages and self.c.size()[1] >= SIDEBAR_MIN_WIDTH):
+                    self.view = "files"  # no side panel on screen: open the full explorer
         elif key == "pgup":
             self.scroll += max(3, self.c.size()[0] - 10)
         elif key == "pgdn":
@@ -877,22 +1026,33 @@ class Workbench:
         else:
             self._handle_input(key)
 
-    def copy_latest_reply(self) -> None:
-        """Copy the latest assistant response through terminal OSC 52 clipboard support."""
+    def copy_latest_reply(self, code_only: bool = False) -> None:
+        """Copy the latest reply with the device clipboard tool, else through terminal OSC 52."""
         content = next(
             (str(message.get("content", "")) for message in reversed(self.messages)
              if str(message.get("role", "")).lower() == "assistant"),
             "",
         )
+        if code_only:
+            content = last_code_block(content)
         if not content:
-            self.toast("No GENESIS response to copy")
+            self.toast("No code block to copy" if code_only else "No GENESIS response to copy")
             return
+        command = _clipboard_command("copy")
+        if command:
+            try:
+                subprocess.run(command, input=content.encode("utf-8"), timeout=5, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.toast("Copied to clipboard")
+                return
+            except (OSError, subprocess.SubprocessError):
+                pass  # e.g. Termux:API app missing: fall back to the terminal
         # Keep OSC 52 within conservative terminal clipboard limits.
         payload = content.encode("utf-8")[:100_000]
         encoded = base64.b64encode(payload).decode("ascii")
         try:
             os.write(1, ("\x1b]52;c;" + encoded + "\x07").encode("ascii"))
-            self.toast("Reply sent to terminal clipboard · Ctrl+Shift+V to paste")
+            self.toast("Sent to terminal clipboard")
         except OSError:
             self.toast("Clipboard unavailable · use terminal text selection")
 
@@ -914,7 +1074,9 @@ class Workbench:
 
     def _handle_input(self, key: str) -> None:
         slash = self.draft.startswith("/") and "\n" not in self.draft
-        if key == "enter":
+        if key == "alt-enter":
+            self.insert("\n")
+        elif key == "enter":
             if self.draft[: self.cursor].endswith("\\"):
                 self.draft = self.draft[: self.cursor - 1] + "\n" + self.draft[self.cursor:]
             elif slash and self._slash_matches() and self.draft.strip() != self._slash_matches()[self.slash_index % len(self._slash_matches())][0] \
@@ -962,7 +1124,7 @@ class Workbench:
                 else:
                     self.draft = self.history[self.history_index]
                 self.cursor = len(self.draft)
-        elif len(key) == 1 and key.isprintable() and len(self.draft) < 4000:
+        elif len(key) == 1 and key.isprintable() and len(self.draft) < MAX_DRAFT:
             self.insert(key)
             self.slash_index = 0
 
@@ -1127,11 +1289,14 @@ class Workbench:
     def run(self) -> None:
         if not self.model_ok:
             threading.Thread(target=self._warm_up, daemon=True).start()
+        set_paste = getattr(self.c, "set_paste", lambda _: None)
+        set_paste(True)
         try:
             while not self.quit:
                 self.draw()
                 self.handle(self.c.key(80))
         finally:
+            set_paste(False)
             self.cancel.set()
             self._approval_event.set()
 
