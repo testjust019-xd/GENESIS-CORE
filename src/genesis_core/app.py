@@ -305,7 +305,7 @@ class Layout:
 
 def layout(c: Canvas, orb: bool = True) -> Layout:
     height, width = c.size()
-    card = max(30, min(width - 4, 66))
+    card = max(1, min(width - 4, 66))
     return Layout(width=card, left=max(0, (width - card) // 2), top=2, center=width // 2)
 
 
@@ -324,13 +324,21 @@ def frame(c: Canvas, step: tuple[int, int] | None, hint: str, title: str = "GENE
 
 def too_small(c: Canvas) -> bool:
     height, width = c.size()
-    if height >= 16 and width >= 40:
+    if height >= 12 and width >= 32:
         return False
     c.clear()
     c.put(0, 0, "Please enlarge the terminal", "warn")
-    c.put(1, 0, "(at least 40x16).", "dim")
+    c.put(1, 0, "(at least 32x12).", "dim")
     c.refresh()
     return True
+
+
+def header_orb(c: Canvas, lay: Layout, tick: int, mood: str = "idle") -> int:
+    """Draw the face when the screen is tall enough; return the first free row."""
+    if c.size()[0] < 22:  # e.g. a phone with its keyboard open: the text matters more
+        return lay.top
+    draw_orb(c, lay.top, lay.center, tick, mood)
+    return lay.top + 5
 
 
 # ------------------------------------------------------------------ widgets
@@ -360,9 +368,7 @@ def choose(c: Canvas, question: str, options: list[Option], *, step: tuple[int, 
             continue
         shown_hint = hint + ("   R remember" if footer_toggle else "")
         lay = frame(c, step, shown_hint)
-        y = lay.top
-        draw_orb(c, y, lay.center, tick, mood)
-        y += 5
+        y = header_orb(c, lay, tick, mood)
         for line in wrap(question, lay.width):
             c.put(y, lay.left, line, "title")
             y += 1
@@ -372,8 +378,12 @@ def choose(c: Canvas, question: str, options: list[Option], *, step: tuple[int, 
                 y += 1
         y += 1
         height, _ = c.size()
-        room = max(3, height - y - 2)
-        per = 2 if any(o.detail for o in options) else 1
+        room = max(1, height - y - 2)
+        narrow = any(len(o.detail) > lay.width - 4 for o in options)
+        per = 2 if any(o.detail for o in options) and not narrow else 1
+        # On a narrow screen only the highlighted detail is shown, in full, under the list.
+        below = wrap(options[selected].detail, lay.width) if narrow and options[selected].detail else []
+        room = max(1, room - (len(below) + 1 if below else 0))
         visible = max(1, room // per)
         start = max(0, min(selected - visible + 1, len(options) - visible)) if selected >= visible else 0
         for index in range(start, min(len(options), start + visible)):
@@ -382,12 +392,20 @@ def choose(c: Canvas, question: str, options: list[Option], *, step: tuple[int, 
             style = "dim" if option.disabled else ("sel" if index == selected else "plain")
             label = f" {marker} {option.label}"
             badge = f" {option.badge} " if option.badge else ""
-            c.put(y, lay.left, label.ljust(lay.width - len(badge)), style)
+            space = lay.width - len(badge)
+            if len(label) > space:
+                label = label[: space - 1] + ("…" if UTF8 else ".")
+            c.put(y, lay.left, label.ljust(space), style)
             if badge:
                 c.put(y, lay.left + lay.width - len(badge), badge, "dim" if option.disabled else "accent")
             if option.detail and per == 2:
                 c.put(y + 1, lay.left + 4, option.detail[: lay.width - 4], "dim")
             y += per
+        for line in below:
+            y += 1
+            if y < height - 1:
+                c.put(y, lay.left, line, "dim")
+        y += 1 if below else 0
         if footer_toggle:
             c.put(y + 1, lay.left, f"[{'x' if toggle else ' '}] {footer_toggle[0]}", "dim")
         c.refresh()
@@ -427,9 +445,7 @@ def ask_text(c: Canvas, question: str, *, step: tuple[int, int] | None = None, d
     tick = 0
     while True:
         lay = frame(c, step, "Type your answer   Enter confirm   Esc back")
-        y = lay.top
-        draw_orb(c, y, lay.center, tick)
-        y += 5
+        y = header_orb(c, lay, tick)
         for line in wrap(question, lay.width):
             c.put(y, lay.left, line, "title")
             y += 1
@@ -462,9 +478,7 @@ def show_page(c: Canvas, headline: str, lines: list[str], *, step: tuple[int, in
     tick = 0
     while True:
         lay = frame(c, step, hint)
-        y = lay.top
-        draw_orb(c, y, lay.center, tick, mood)
-        y += 5
+        y = header_orb(c, lay, tick, mood)
         for line in wrap(headline, lay.width):
             c.put(y, lay.left, line, "title")
             y += 1
@@ -598,8 +612,7 @@ def run_install(c: Canvas, job: setup_core.InstallJob, tips: tuple[str, ...] = s
     while True:
         steps = job.snapshot()
         lay = frame(c, None, "Esc cancel (a partial download can be resumed)", "GENESIS · Setting up")
-        draw_orb(c, lay.top, lay.center, tick, "work")
-        y = lay.top + 5
+        y = header_orb(c, lay, tick, "work")
         c.put(y, lay.left, "Getting everything ready", "title")
         y += 2
         spin = G["spin"][tick % len(G["spin"])]

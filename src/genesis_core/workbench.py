@@ -552,7 +552,7 @@ class Workbench:
     def _draw_modal(self, width: int, height: int) -> None:
         c = self.c
         modal = self.modal or {}
-        box_w = min(width - 4, 92)
+        box_w = min(width - 2 if width < 60 else width - 4, 92)
         box_h = min(height - 4, 26)
         left, top = (width - box_w) // 2, (height - box_h) // 2
         for y in range(box_h):
@@ -577,7 +577,21 @@ class Workbench:
         else:
             lines: list[tuple[str, str]] = modal.get("lines", [])
         body_h = box_h - 5
-        scroll = max(0, min(modal.get("scroll", 0), max(0, len(lines) - body_h)))
+        room = box_w - 4
+        rows: list[tuple[str, str]] = []
+        chosen: int | None = None
+        for text, style in lines:  # wrap instead of cutting: narrow screens must show it all
+            indent = " " * min(len(text) - len(text.lstrip(" ")), room // 2)
+            parts = textwrap.wrap(text, room, subsequent_indent=indent + "  ", replace_whitespace=False,
+                                  drop_whitespace=True) if len(text) > room else [text]
+            if style == "sel" and chosen is None:
+                chosen = len(rows)
+            rows.extend((part, style) for part in (parts or [""]))
+        lines = rows
+        scroll = modal.get("scroll", 0)
+        if chosen is not None and modal.get("kind") in {"settings", "sessions"}:
+            scroll = max(0, chosen - body_h + 2)  # keep the highlighted entry in view
+        scroll = max(0, min(scroll, max(0, len(lines) - body_h)))
         modal["scroll"] = scroll
         c.put(top + 1, left + 2, modal.get("title", "")[: box_w - 4], "title")
         for offset, (text, style) in enumerate(lines[scroll:scroll + body_h]):
