@@ -110,6 +110,24 @@ class ChatAdapter:
         """
         return self.config.provider in {"ollama", "llama_cpp"}
 
+    @property
+    def direct_chat(self) -> bool:
+        """Local runtimes serve small models, which answer far better without the tool protocol."""
+        return self.config.provider in {"ollama", "llama_cpp"}
+
+    def _tune(self, payload: dict, json_mode: bool) -> dict:
+        """Conservative sampling: the engine's defaults make small models ramble."""
+        temperature = 0.1 if json_mode else 0.3
+        try:
+            temperature = float(os.environ.get("GENESIS_TEMPERATURE", temperature))
+        except ValueError:
+            pass
+        if self.config.provider == "llama_cpp":
+            payload.update(temperature=temperature, top_k=50, repeat_penalty=1.05)
+        elif self.config.provider == "ollama":
+            payload["options"] = {"temperature": temperature, "top_k": 50, "repeat_penalty": 1.05}
+        return payload
+
     def _constrain_json(self, payload: dict) -> dict:
         if self.config.provider == "ollama":
             payload["format"] = "json"
@@ -126,6 +144,7 @@ class ChatAdapter:
             }
             if json_mode and self.supports_json_mode:
                 self._constrain_json(payload)
+            self._tune(payload, json_mode)
             result = _post_json(
                 f"{self.config.base_url}/api/chat", payload, {}, self.timeout
             )
@@ -138,6 +157,7 @@ class ChatAdapter:
             }
             if json_mode and self.supports_json_mode:
                 self._constrain_json(payload)
+            self._tune(payload, json_mode)
             headers = {}
             if self.config.api_key:
                 headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -160,6 +180,7 @@ class ChatAdapter:
         payload = {"model": self.config.model, "messages": messages, "stream": True}
         if json_mode and self.supports_json_mode:
             self._constrain_json(payload)
+        self._tune(payload, json_mode)
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         url = f"{self.config.base_url}/api/chat" if self.config.provider == "ollama" else (
             f"{self.config.base_url}/v1/chat/completions"

@@ -54,6 +54,8 @@ CATALOG: tuple[CatalogModel, ...] = (
                  "Llama-3.2-3B-Instruct-Q4_K_M.gguf", 2.0, 5.0, "balanced"),
     CatalogModel("qwen2.5-7b", "Qwen2.5 7B Instruct", "bartowski/Qwen2.5-7B-Instruct-GGUF",
                  "Qwen2.5-7B-Instruct-Q4_K_M.gguf", 4.7, 9.0, "strong · needs ~8 GB RAM"),
+    CatalogModel("lfm2.5-1.2b", "LFM2.5 1.2B Instruct", "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+                 "LFM2.5-1.2B-Instruct-Q4_K_M.gguf", 0.7, 2.5, "recent · small and fast"),
 )
 
 
