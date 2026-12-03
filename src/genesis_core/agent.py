@@ -37,6 +37,19 @@ read or written anything unless a tool result in this conversation shows it. Nev
 dates, scores or quotations: when you do not know a specific fact, say so plainly.
 """
 
+# Used for ordinary conversation with a small local model: short, positive, one system message.
+DIRECT_PROMPT = """You are GENESIS, a helpful assistant running on the user's own device.
+Answer in the user's language, directly and clearly. Give useful detail and examples when asked.
+If you do not know a precise fact, say so. You cannot run tools in this reply, so do not say
+that you created, changed or searched anything."""
+
+# Words that mean the turn may need a tool, so the full agent protocol is sent.
+_TOOL_HINT_RE = re.compile(
+    r"(\b(?:run|ex[ée]cute\w*|lance|liste|list|lis|read|ouvre|open|v[ée]rifie\w*|verify|teste?|corrige|fix|"
+    r"heure|time|source[s]?|web|internet|outil[s]?|tool[s]?|code[- ]?base|projet|project)\b|https?://|/\w+\.\w+)",
+    re.IGNORECASE,
+)
+
 # Questions about recent or precise facts that a small model tends to hallucinate.
 _FACTUAL_RE = re.compile(
     r"\b(dernier|derni[eè]re|r[ée]cent|actuel(?:le?s?|lement)|aujourd'?hui|cette ann[ée]e|20[2-9]\d|"
@@ -72,6 +85,10 @@ NO_TOOL_NOTE = (
 def _needs_grounding(content: str) -> bool:
     # Only short conversational questions: long mission instructions are not fact lookups.
     return len(content) <= 400 and bool(_FACTUAL_RE.search(content))
+
+
+def _needs_tools(content: str) -> bool:
+    return bool(_FILE_REQUEST_RE.search(content) or _TOOL_HINT_RE.search(content) or _needs_grounding(content))
 
 
 def _claims_unexecuted_action(content: str, answer: str, activity: list[dict[str, Any]]) -> bool:
@@ -270,6 +287,14 @@ class AgentRuntime:
 
         grounding_gap = not knowledge_hits and _needs_grounding(content)
         catalogue = self._tool_catalogue()
+        # A follow-up such as "yes, do it" keeps the tools of the request it follows.
+        asked = [item["content"] for item in history if item["role"] == "user"][-2:]
+        direct = bool(getattr(adapter, "direct_chat", False)) and not any(map(_needs_tools, asked))
+        if direct:
+            catalogue = []
+            extra = [m["content"] for m in messages[1:] if m["role"] == "system"]
+            turns = [m for m in messages[1:] if m["role"] != "system"]
+            messages = [{"role": "system", "content": "\n\n".join([DIRECT_PROMPT, *extra])}, *turns]
         has_research = any(item.get("name") == "research_search" for item in catalogue)
         activity: list[dict[str, Any]] = []
         research_output: Any = None
