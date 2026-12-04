@@ -152,6 +152,15 @@ This roadmap describes intended work. A feature is complete only when implemente
 - [ ] Version history, export and reusable artifact templates
 - [ ] Optional controlled preview of local project assets
 
+## Behavior Lab — safe model behavior customization
+- [x] Initial architecture and acceptance criteria documented (`docs/BEHAVIOR_LAB.md`)
+- [ ] Read-only model inspection and fingerprinting
+- [ ] Versioned benign-helpfulness and safety-boundary benchmark cases
+- [ ] Reversible behavior profiles for tone, verbosity and clarification style
+- [ ] Separate reporting for helpfulness, possible false refusals and boundary regressions
+- [ ] Variant registry with provenance and rollback
+- [ ] TUI /settings integration
+
 ## Design constraints
 - Local-first and usable without an API key.
 - Optional capabilities must remain optional.
