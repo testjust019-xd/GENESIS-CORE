@@ -38,8 +38,14 @@ from genesis_core.research_intelligence import ResearchIntelligence, ResearchInt
 from genesis_core.skills import SkillError, SkillStore
 from genesis_core.state import StateStore
 from genesis_core.tools import ToolError
+from genesis_core.link_pairing import GenesisLinkManager
+from genesis_core.messaging import MessagingBridge
+from genesis_core.model_manager import ModelDownloadManager
 from genesis_core.web_explorer import Activity
 from genesis_core.web_explorer import build_router as build_explorer_router
+from genesis_core.web_link import build_router as build_link_router
+from genesis_core.web_messaging import build_router as build_messaging_router
+from genesis_core.web_models import build_router as build_models_router
 from genesis_core.web_setup import build_router as build_setup_router
 from genesis_core.web_workspace import build_router as build_workspace_router
 
@@ -94,6 +100,12 @@ async def _track_activity(request, call_next):
 app.include_router(build_workspace_router(Path(os.environ.get("GENESIS_HOME", Path.home() / ".genesis")) / "workspace"))
 app.include_router(build_setup_router(lambda profile: tool_executor.permissions.profile.update(
     {"auto_allow_capabilities": profile["auto_allow_capabilities"]})))
+model_manager = ModelDownloadManager(database_path=store.database_path)
+app.include_router(build_models_router(model_manager))
+link_manager = GenesisLinkManager(database_path=store.database_path)
+app.include_router(build_link_router(link_manager))
+messaging_bridge = MessagingBridge(store=store)
+app.include_router(build_messaging_router(messaging_bridge))
 
 
 class ArtifactInput(BaseModel):
