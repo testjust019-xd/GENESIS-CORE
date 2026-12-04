@@ -15,7 +15,7 @@ from typing import Any
 DEFAULT_INPUT_BUDGET = 3072
 _MIN_INPUT_BUDGET = 512
 _MAX_INPUT_BUDGET = 65536
-_CHARS_PER_TOKEN = 3.2
+_CHARS_PER_TOKEN = 2.7
 
 
 class ContextBudgetError(ValueError):
