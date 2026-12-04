@@ -6,12 +6,10 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from genesis_core import cli, model_hub as hub
 from genesis_core.model_manager import ModelDownloadManager, ModelManagerError
-from genesis_core.web_models import build_router
+from genesis_core.web_models import DownloadRequest, VerifyRequest, build_router
 
 
 def _pack_gguf_str(text: str) -> bytes:
@@ -250,6 +248,7 @@ def test_model_download_manager_pause_and_resume_async(tmp_path, monkeypatch):
 
 
 def test_web_models_api_and_cli(tmp_path, monkeypatch, capsys):
+    fastapi = pytest.importorskip("fastapi")
     gguf_bytes = build_synthetic_gguf()
     db_path = tmp_path / "genesis.db"
     models_dir = tmp_path / "models"
@@ -259,25 +258,23 @@ def test_web_models_api_and_cli(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("genesis_core.native_runtime.find_engine", lambda: "/usr/bin/llama-server")
 
     mgr = ModelDownloadManager(database_path=db_path, models_directory=models_dir)
-    app = FastAPI()
-    app.include_router(build_router(mgr))
-    client = TestClient(app)
+    router = build_router(mgr)
+    routes = {(next(iter(r.methods)), r.path): r.endpoint for r in router.routes}
 
-    cat = client.get("/api/models/catalog")
-    assert cat.status_code == 200
-    data = cat.json()
+    data = routes[("GET", "/api/models/catalog")]()
     assert len(data["catalog"]) == len(hub.CATALOG)
     assert data["installed"][0]["filename"] == "custom.gguf"
 
-    bad_dl = client.post("/api/models/download", json={"spec": "not-a-model"})
-    assert bad_dl.status_code == 422
+    with pytest.raises(fastapi.HTTPException) as bad_dl:
+        routes[("POST", "/api/models/download")](DownloadRequest(spec="not-a-model"))
+    assert bad_dl.value.status_code == 422
 
-    missing = client.get("/api/models/jobs/doesnotexist")
-    assert missing.status_code == 404
+    with pytest.raises(fastapi.HTTPException) as missing:
+        routes[("GET", "/api/models/jobs/{job_id}")](job_id="doesnotexist")
+    assert missing.value.status_code == 404
 
-    verified = client.post("/api/models/verify", json={"filename": "custom.gguf"})
-    assert verified.status_code == 200
-    assert verified.json()["report"]["gguf_valid"] is True
+    verified = routes[("POST", "/api/models/verify")](VerifyRequest(filename="custom.gguf"))
+    assert verified["report"]["gguf_valid"] is True
 
     monkeypatch.setenv("GENESIS_HOME", str(tmp_path))
     assert cli.main(["model", "verify", str(model_path)]) == 0

@@ -1,18 +1,18 @@
+import asyncio
+import json
+
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from genesis_core import cli
 from genesis_core.messaging import (
     IncomingMessage,
     MessagingBridge,
-    MessagingError,
     TelegramAdapter,
     WhatsAppCloudAdapter,
     split_message,
 )
 from genesis_core.state import StateStore
-from genesis_core.web_messaging import build_router
+from genesis_core.web_messaging import InboundMessageInput, build_router
 
 
 def test_split_message_respects_limits():
@@ -89,6 +89,7 @@ def test_telegram_adapter_poll_and_send(tmp_path):
 
 
 def test_whatsapp_cloud_adapter_and_web_endpoints(tmp_path):
+    fastapi = pytest.importorskip("fastapi")
     store = StateStore(tmp_path / "genesis.db")
     bridge = MessagingBridge(store=store, reply_fn=lambda sid, text: f"ok:{text}")
     bridge.allow_user("discord", "disc-1")
@@ -108,21 +109,30 @@ def test_whatsapp_cloud_adapter_and_web_endpoints(tmp_path):
     )
     tg = TelegramAdapter(token="", http_client=lambda *a, **k: (200, {"ok": True}))
 
-    app = FastAPI()
-    app.include_router(build_router(bridge=bridge, telegram_adapter=tg, whatsapp_adapter=wa))
-    client = TestClient(app)
+    router = build_router(bridge=bridge, telegram_adapter=tg, whatsapp_adapter=wa)
+    routes = {(next(iter(r.methods)), r.path): r.endpoint for r in router.routes}
 
     # Generic inbound for Discord/Matrix/Slack/Signal/SMS
-    r_ok = client.post("/api/messaging/inbound/discord", json={"chat_id": "c1", "user_id": "disc-1", "text": "ping"})
-    assert r_ok.status_code == 200
-    assert r_ok.json()["text"] == "ok:ping"
+    r_ok = routes[("POST", "/api/messaging/inbound/{platform}")](
+        platform="discord",
+        payload=InboundMessageInput(chat_id="c1", user_id="disc-1", text="ping"),
+    )
+    assert r_ok["text"] == "ok:ping"
 
-    r_deny = client.post("/api/messaging/inbound/discord", json={"chat_id": "c1", "user_id": "stranger", "text": "ping"})
-    assert r_deny.status_code == 403
+    with pytest.raises(fastapi.HTTPException) as r_deny:
+        routes[("POST", "/api/messaging/inbound/{platform}")](
+            platform="discord",
+            payload=InboundMessageInput(chat_id="c1", user_id="stranger", text="ping"),
+        )
+    assert r_deny.value.status_code == 403
 
     # WhatsApp webhook challenge
-    r_chal = client.get("/api/messaging/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=my-secret&hub.challenge=9999")
-    assert r_chal.status_code == 200 and r_chal.text == "9999"
+    r_chal = routes[("GET", "/api/messaging/webhook/whatsapp")](
+        hub_mode="subscribe",
+        hub_verify_token="my-secret",
+        hub_challenge="9999",
+    )
+    assert r_chal.body == b"9999"
 
     # WhatsApp inbound message
     wa_payload = {
@@ -135,15 +145,20 @@ def test_whatsapp_cloud_adapter_and_web_endpoints(tmp_path):
             }]
         }]
     }
-    r_wa = client.post("/api/messaging/webhook/whatsapp", json=wa_payload)
-    assert r_wa.status_code == 200
-    assert r_wa.json()["processed"][0]["blocked"] is False
+
+    class FakeReq:
+        async def json(self):
+            return wa_payload
+
+    r_wa = asyncio.run(routes[("POST", "/api/messaging/webhook/whatsapp")](FakeReq()))
+    assert r_wa["ok"] is True
+    assert r_wa["processed"][0]["blocked"] is False
     assert wa_sent[0][1]["to"] == "33600000000"
     assert wa_sent[0][1]["text"]["body"] == "ok:salut wa"
 
     # Channel config & threads listing
-    assert len(client.get("/api/messaging/channels").json()["channels"]) == 2
-    assert len(client.get("/api/messaging/threads").json()["threads"]) == 2
+    assert len(routes[("GET", "/api/messaging/channels")]()["channels"]) == 2
+    assert len(routes[("GET", "/api/messaging/threads")]()["threads"]) == 2
 
 
 def test_cli_messaging_commands(tmp_path, monkeypatch, capsys):

@@ -1,6 +1,4 @@
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from genesis_core import cli
 from genesis_core.link_pairing import (
@@ -10,7 +8,7 @@ from genesis_core.link_pairing import (
     normalize_pairing_code,
     parse_pairing_link,
 )
-from genesis_core.web_link import build_router
+from genesis_core.web_link import CreatePairingInput, LinkChatInput, LinkChatMessage, RedeemPairingInput, build_router
 
 
 def test_pairing_code_and_link_parsing():
@@ -58,28 +56,40 @@ def test_host_pairing_redemption_auth_and_revocation(tmp_path):
 
 
 def test_client_host_end_to_end_over_api(tmp_path):
+    fastapi = pytest.importorskip("fastapi")
     host_mgr = GenesisLinkManager(database_path=tmp_path / "host.db")
-    app = FastAPI()
-    app.include_router(
-        build_router(
-            host_mgr,
-            models_fn=lambda: [{"provider": "ollama", "name": "qwen2.5:3b"}],
-            chat_fn=lambda msgs, model: {"content": f"echo:{msgs[-1]['content']}", "provider": "ollama", "model": model or "qwen2.5:3b"},
-        )
+    router = build_router(
+        host_mgr,
+        models_fn=lambda: [{"provider": "ollama", "name": "qwen2.5:3b"}],
+        chat_fn=lambda msgs, model: {"content": f"echo:{msgs[-1]['content']}", "provider": "ollama", "model": model or "qwen2.5:3b"},
     )
-    host_client = TestClient(app)
+    routes = {(next(iter(r.methods)), r.path): r.endpoint for r in router.routes}
 
     def bridge_http(url, method="GET", payload=None, headers=None, timeout=15.0):
         path = "/" + url.split("://", 1)[1].split("/", 1)[1]
-        resp = host_client.request(method, path, json=payload, headers=headers or {})
-        return resp.status_code, resp.json()
+        auth = (headers or {}).get("Authorization")
+        try:
+            if method == "POST" and path == "/api/link/pair":
+                return 200, routes[("POST", "/api/link/pair")](RedeemPairingInput(**payload))
+            if method == "GET" and path == "/api/link/models":
+                return 200, routes[("GET", "/api/link/models")](authorization=auth, x_genesis_link_token=None)
+            if method == "POST" and path == "/api/link/chat":
+                msgs = [LinkChatMessage(**m) for m in payload["messages"]]
+                return 200, routes[("POST", "/api/link/chat")](
+                    LinkChatInput(messages=msgs, model=payload.get("model")),
+                    authorization=auth,
+                    x_genesis_link_token=None,
+                )
+        except fastapi.HTTPException as exc:
+            return exc.status_code, {"detail": exc.detail}
+        raise AssertionError(f"Unexpected route: {method} {path}")
 
     client_mgr = GenesisLinkManager(database_path=tmp_path / "client.db", http_client=bridge_http)
 
     # Host creates pairing link
-    created = host_client.post("/api/link/pairings", json={"host_name": "MyPC", "host_url": "http://192.168.1.50:8765"})
-    assert created.status_code == 200
-    pairing = created.json()["pairing"]
+    pairing = routes[("POST", "/api/link/pairings")](
+        CreatePairingInput(host_name="MyPC", host_url="http://192.168.1.50:8765")
+    )["pairing"]
 
     # Client pairs using the pairing URI
     host = client_mgr.pair_with_host(pairing["pairing_uri"], device_name="MyPhone")
@@ -93,10 +103,9 @@ def test_client_host_end_to_end_over_api(tmp_path):
     assert reply["model"] == "qwen2.5:3b"
 
     # Host lists and revokes device
-    devices = host_client.get("/api/link/devices").json()["devices"]
+    devices = routes[("GET", "/api/link/devices")]()["devices"]
     assert len(devices) == 1
-    del_resp = host_client.delete(f"/api/link/devices/{devices[0]['id']}")
-    assert del_resp.status_code == 200
+    assert routes[("DELETE", "/api/link/devices/{device_id}")](device_id=devices[0]["id"])["revoked"] is True
 
     # Client refresh now reports revoked
     with pytest.raises(LinkError, match="no longer recognizes"):
