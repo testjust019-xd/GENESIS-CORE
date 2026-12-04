@@ -670,7 +670,7 @@ class Workbench:
         elif page == "research":
             from genesis_core.config import get_search_settings
             current = get_search_settings()["provider"]
-            items = [("offline", "Offline only"), ("searxng", "SearXNG"), ("brave", "Brave Search")]
+            items = [("offline", "Offline only"), ("duckduckgo", "DuckDuckGo (no setup)"), ("searxng", "SearXNG"), ("brave", "Brave Search")]
             modal["title"] = "RESEARCH PROVIDER"
             modal["hint"] = "↑↓ choose · Enter save · Esc back"
             modal["lines"] = [(f"{'› ' if i == selected else '  '}{label}{'  · CURRENT' if key == current else ''}", "sel" if i == selected else "plain")

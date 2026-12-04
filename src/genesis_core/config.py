@@ -41,7 +41,7 @@ def get_search_settings() -> dict[str, str]:
     if not isinstance(search, dict):
         search = {}
     return {
-        "provider": str(search.get("provider", "offline")),
+        "provider": str(search.get("provider", "duckduckgo")),
         "searxng_url": str(search.get("searxng_url", "")),
     }
 
@@ -49,8 +49,8 @@ def get_search_settings() -> dict[str, str]:
 def set_search_settings(provider: str, searxng_url: str = "") -> Path:
     """Persist a search provider without storing credentials or enabling network access implicitly."""
     provider = provider.strip().lower()
-    if provider not in {"offline", "searxng", "brave"}:
-        raise ValueError("Search provider must be offline, searxng, or brave.")
+    if provider not in {"offline", "duckduckgo", "searxng", "brave"}:
+        raise ValueError("Search provider must be offline, duckduckgo, searxng, or brave.")
     if provider == "searxng":
         from urllib.parse import urlparse
         parsed = urlparse(searxng_url.strip())
