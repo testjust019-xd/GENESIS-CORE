@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from genesis_core.adapters import ChatAdapter, ModelError, create_chat_adapter
-from genesis_core.context import ContextBudgetError, bounded_payload, fit_messages
 from genesis_core.agent_protocol import _decode_action, _partial_final_message
+from genesis_core.context import ContextBudgetError, bounded_payload, fit_messages
 from genesis_core.knowledge import KnowledgeStore
 from genesis_core.memory import MemoryStore
 from genesis_core.research import ResearchEngine
@@ -247,9 +247,9 @@ class AgentRuntime:
             memory_context = [
                 {
                     "type": item["memory_type"],
-                    "content": item["content"],
+                    "content": str(item["content"])[:1200],
                     "source_type": item["source_type"],
-                    "source_ref": item["source_ref"],
+                    "source_ref": str(item["source_ref"])[:240],
                     "confidence": item["confidence"],
                 }
                 for item in recalled
