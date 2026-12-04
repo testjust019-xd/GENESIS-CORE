@@ -42,3 +42,38 @@ def test_bounded_payload_marks_truncation_and_respects_limit():
     rendered = bounded_payload({"data": "x" * 5000}, max_chars=500)
     assert len(rendered) <= 500
     assert "payload truncated" in rendered
+
+
+class _RecordingAdapter:
+    from types import SimpleNamespace
+    config = SimpleNamespace(provider="fake-local", model="context-test")
+
+    def __init__(self):
+        self.seen_messages = []
+
+    def chat(self, messages):
+        self.seen_messages = list(messages)
+        return "Context handled."
+
+
+def test_agent_compacts_old_history_before_inference(tmp_path):
+    from genesis_core.agent import AgentRuntime
+    from genesis_core.state import StateStore
+
+    store = StateStore(tmp_path / "genesis.db")
+    session = store.create_session()
+    for index in range(8):
+        store.add_message(session["id"], "user", f"OLD TURN {index} " + "x" * 1200)
+        store.add_message(session["id"], "assistant", f"OLD ANSWER {index} " + "y" * 1200)
+    adapter = _RecordingAdapter()
+
+    AgentRuntime(
+        store=store,
+        adapter=adapter,
+        context_budget_tokens=512,
+    ).chat(session["id"], "CURRENT REQUEST")
+
+    joined = "\\n".join(item["content"] for item in adapter.seen_messages)
+    assert "CURRENT REQUEST" in joined
+    assert "You are GENESIS" in joined
+    assert "OLD TURN 0" not in joined
