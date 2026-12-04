@@ -1,4 +1,5 @@
 import pytest
+from types import SimpleNamespace
 
 from genesis_core.context import (
     ContextBudgetError,
@@ -45,7 +46,6 @@ def test_bounded_payload_marks_truncation_and_respects_limit():
 
 
 class _RecordingAdapter:
-    from types import SimpleNamespace
     config = SimpleNamespace(provider="fake-local", model="context-test")
 
     def __init__(self):
