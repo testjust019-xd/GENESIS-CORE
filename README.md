@@ -263,3 +263,18 @@ MIT — see [LICENSE](LICENSE).
 **GENESIS CORE** · *Build locally. Think systematically. Evolve with evidence.*
 
 </div>
+
+## Web search and GENESIS Link
+
+Web research uses DuckDuckGo by default, with nothing to set up (`genesis search set offline`
+turns it off; SearXNG and Brave remain available).
+
+To use your computer's model from your phone, both on the same trusted Wi-Fi:
+
+```bash
+genesis link host              # on the computer: prints the join command
+genesis link join URL KEY      # on the phone
+genesis link off               # on the phone: back to your earlier model
+```
+
+The link is protected by a one-session key but is not encrypted. Never expose it to the internet.

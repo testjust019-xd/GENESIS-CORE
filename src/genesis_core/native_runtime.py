@@ -62,9 +62,12 @@ def free_port() -> int:
 
 
 def build_command(engine: str, model_path: Path, port: int, context: int = 4096,
-                  threads: int | None = None) -> list[str]:
-    command = [engine, "-m", str(model_path), "--host", "127.0.0.1", "--port", str(port),
+                  threads: int | None = None, host: str = "127.0.0.1",
+                  key_file: Path | None = None) -> list[str]:
+    command = [engine, "-m", str(model_path), "--host", host, "--port", str(port),
                "-c", str(context)]
+    if key_file:
+        command += ["--api-key-file", str(key_file)]
     if threads:
         command += ["-t", str(threads)]
     return command
@@ -106,7 +109,8 @@ class NativeRuntime:
         return self.process is not None and self.process.poll() is None
 
     def start(self, model_path: Path, context: int = 4096, ready_timeout: float = 180.0,
-              threads: int | None = None) -> str:
+              threads: int | None = None, host: str = "127.0.0.1", port: int | None = None,
+              key_file: Path | None = None) -> str:
         """Start the server for ``model_path`` and wait until it is ready."""
         if not self.engine:
             raise NativeRuntimeError(INSTALL_HELP)
@@ -116,7 +120,7 @@ class NativeRuntime:
         if self.running and self.model_path == model_path:
             return self.base_url
         self.stop()
-        self.port = free_port()
+        self.port = port or free_port()
         self.model_path = model_path
         import os
 
@@ -127,7 +131,7 @@ class NativeRuntime:
         log = self.log_path.open("wb")
         try:
             self.process = subprocess.Popen(
-                build_command(self.engine, model_path, self.port, context, threads),
+                build_command(self.engine, model_path, self.port, context, threads, host, key_file),
                 stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
             )
         finally:

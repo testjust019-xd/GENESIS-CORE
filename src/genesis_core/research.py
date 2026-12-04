@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from genesis_core.knowledge import KnowledgeStore
@@ -117,6 +117,80 @@ class BraveSearchProvider:
             })
         return results
 
+
+
+DUCKDUCKGO_URL = "https://html.duckduckgo.com/html/"
+
+
+class _DuckDuckGoParser(HTMLParser):
+    """Pull titles, links and excerpts out of DuckDuckGo's script-free result page."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, str]] = []
+        self._field: str | None = None
+        self._tag = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        classes = (values.get("class") or "").split()
+        if tag == "a" and "result__a" in classes:
+            self.results.append({"title": "", "url": _result_url(values.get("href") or ""), "snippet": ""})
+            self._field, self._tag = "title", tag
+        elif "result__snippet" in classes and self.results:
+            self._field, self._tag = "snippet", tag
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self._tag:
+            self._field = None
+
+    def handle_data(self, data: str) -> None:
+        if self._field:
+            self.results[-1][self._field] += data
+
+
+def _result_url(href: str) -> str:
+    """Unwrap DuckDuckGo's redirect link; drop adverts and anything that is not a web page."""
+    parsed = urlparse("https:" + href if href.startswith("//") else href)
+    if (parsed.hostname or "").endswith("duckduckgo.com"):
+        target = parse_qs(parsed.query).get("uddg", [""])[0]
+        parsed = urlparse(target)
+        if (parsed.hostname or "").endswith("duckduckgo.com"):
+            return ""
+    return parsed.geturl() if parsed.scheme in {"http", "https"} and parsed.hostname else ""
+
+
+class DuckDuckGoProvider:
+    """Web search with nothing to install or sign up for.
+
+    It reads a public HTML page rather than a supported API, so it can be rate
+    limited or change; SearXNG and Brave remain the sturdier choices.
+    """
+
+    name = "duckduckgo"
+
+    def search(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
+        request = Request(DUCKDUCKGO_URL + "?" + urlencode({"q": query}), headers={
+            "Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; GENESIS-CORE/0.1)"})
+        try:
+            with urlopen(request, timeout=12) as response:
+                status = response.status
+                page = response.read(2_000_000).decode("utf-8", "replace")
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            raise ResearchError(f"DuckDuckGo search failed: {exc}") from exc
+        parser = _DuckDuckGoParser()
+        parser.feed(page)
+        results = [{
+            "title": " ".join(item["title"].split())[:500] or item["url"],
+            "url": item["url"][:2000],
+            "snippet": " ".join(item["snippet"].split())[:4000],
+            "published_at": None,
+            "provider": self.name,
+        } for item in parser.results if item["url"]][:limit]
+        if not results and (status != 200 or "anomaly" in page.lower() or "captcha" in page.lower()):
+            raise ResearchError("DuckDuckGo is limiting automated searches right now. Retry later, "
+                                "or use SearXNG or Brave.")
+        return results
 
 
 MAX_PAGE_BYTES = 1_500_000
@@ -421,11 +495,13 @@ class ResearchEngine:
         selected = (name or os.environ.get("GENESIS_SEARCH_PROVIDER") or saved["provider"]).strip().lower()
         if selected in {"", "offline", "local", "none"}:
             return None
+        if selected == "duckduckgo":
+            return DuckDuckGoProvider()
         if selected == "searxng":
             return SearXNGProvider(os.environ.get("GENESIS_SEARXNG_URL") or saved["searxng_url"] or None)
         if selected == "brave":
             return BraveSearchProvider()
-        raise ResearchError("Unknown search provider. Choose searxng, brave or offline.")
+        raise ResearchError("Unknown search provider. Choose duckduckgo, searxng, brave or offline.")
 
     def search(self, query: str, limit: int = 8,
                provider: SearchProvider | None = None) -> dict[str, Any]:
@@ -467,6 +543,7 @@ class ResearchEngine:
 
 __all__ = [
     "BraveSearchProvider",
+    "DuckDuckGoProvider",
     "ResearchEngine",
     "ResearchError",
     "ResearchStore",

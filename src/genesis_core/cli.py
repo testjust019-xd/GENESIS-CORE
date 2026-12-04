@@ -80,8 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
     search = subparsers.add_parser("search", help="configure the optional web research provider")
     search_sub = search.add_subparsers(dest="search_action")
     search_sub.add_parser("show", help="show search provider configuration")
-    search_set = search_sub.add_parser("set", help="select offline, SearXNG or Brave search")
-    search_set.add_argument("provider", choices=["offline", "searxng", "brave"])
+    search_set = search_sub.add_parser("set", help="select offline, DuckDuckGo, SearXNG or Brave search")
+    search_set.add_argument("provider", choices=["offline", "duckduckgo", "searxng", "brave"])
     search_set.add_argument("--url", default="", help="SearXNG base URL (for example http://127.0.0.1:8080)")
     test = subparsers.add_parser("test", help="run local GENESIS diagnostics and self-tests")
     test.add_argument("--quick", action="store_true", help="run safe local self-tests (default)")
@@ -94,6 +94,15 @@ def build_parser() -> argparse.ArgumentParser:
     model_set.add_argument("provider", choices=["ollama", "llama_cpp", "lm_studio"])
     model_set.add_argument("name", help="model identifier reported by the provider")
     model_set.add_argument("--url", help="custom provider base URL")
+    link = subparsers.add_parser("link", help="use your computer's model from your phone on the same Wi-Fi")
+    link_sub = link.add_subparsers(dest="link_action", required=True)
+    link_host = link_sub.add_parser("host", help="on the computer: share a downloaded model")
+    link_host.add_argument("--model", help="GGUF file name or path (default: your selected model)")
+    link_host.add_argument("--port", type=int, default=8777)
+    link_join = link_sub.add_parser("join", help="on the phone: connect to the computer")
+    link_join.add_argument("url", help="address printed by `genesis link host`")
+    link_join.add_argument("key", help="key printed by `genesis link host`")
+    link_sub.add_parser("off", help="forget the link and restore your earlier model")
     explore = subparsers.add_parser("explore", help="Explorer: research trends and language while idle, review the inbox")
     explore.add_argument("--once", action="store_true", help="research the next due topic now")
     explore.add_argument("--inbox", action="store_true", help="list notes waiting for your review")
@@ -124,6 +133,21 @@ def main(argv: list[str] | None = None) -> int:
             mode="terminal" if getattr(args, "terminal", False) else "web" if getattr(args, "web", False) else None,
             ask=getattr(args, "ask", False),
         )
+    if args.command == "link":
+        from genesis_core import link as genesis_link
+        from genesis_core.native_runtime import NativeRuntimeError
+        try:
+            if args.link_action == "host":
+                genesis_link.host(args.model, args.port)
+            elif args.link_action == "join":
+                name = genesis_link.join(args.url, args.key)
+                print(f"Linked. GENESIS now uses {name} on your computer. `genesis link off` to undo.")
+            else:
+                print("Link removed." if genesis_link.leave() else "No link is set.")
+        except (genesis_link.LinkError, NativeRuntimeError) as exc:
+            print(f"Link error: {exc}", file=sys.stderr)
+            return 2
+        return 0
     if args.command == "explore":
         from genesis_core.explorer_cli import run_explore
         return run_explore(args)
