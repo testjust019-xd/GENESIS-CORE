@@ -129,10 +129,19 @@ class NativeRuntime:
         env["LD_LIBRARY_PATH"] = engine_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         self.log_path = log_dir() / "llama-server.log"
         log = self.log_path.open("wb")
+        # A child in the same foreground process group receives terminal Ctrl+C
+        # alongside GENESIS. llama.cpp treats repeated interrupts as a shutdown,
+        # which can leave GENESIS talking to a dead local server. Isolate the
+        # managed engine so only NativeRuntime.stop() controls its lifetime.
+        process_group_options = (
+            {"start_new_session": True} if os.name == "posix"
+            else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+        )
         try:
             self.process = subprocess.Popen(
                 build_command(self.engine, model_path, self.port, context, threads, host, key_file),
                 stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                **process_group_options,
             )
         finally:
             log.close()  # the child keeps its own handle
@@ -169,4 +178,5 @@ class NativeRuntime:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill()
+                process.wait(timeout=5)
         self.port = None

@@ -1,3 +1,4 @@
+import os
 import stat
 import sys
 
@@ -81,3 +82,31 @@ def test_early_exit_reports_what_the_engine_said(tmp_path, monkeypatch):
     with pytest.raises(NativeRuntimeError) as err:
         runtime.start(model, ready_timeout=10)
     assert "out of memory" in str(err.value) and "llama-server.log" in str(err.value)
+
+
+def test_managed_server_isolated_from_terminal_interrupts(tmp_path, monkeypatch):
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"GGUF")
+    monkeypatch.setenv("GENESIS_HOME", str(tmp_path / "home"))
+    captured = {}
+
+    class ExitedProcess:
+        returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return ExitedProcess()
+
+    monkeypatch.setattr(nr.subprocess, "Popen", fake_popen)
+    runtime = nr.NativeRuntime(engine=make_engine(tmp_path))
+    monkeypatch.setattr(runtime, "_wait_ready", lambda timeout: None)
+
+    runtime.start(model)
+
+    if os.name == "posix":
+        assert captured["start_new_session"] is True
+    else:
+        assert captured["creationflags"] & getattr(nr.subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
