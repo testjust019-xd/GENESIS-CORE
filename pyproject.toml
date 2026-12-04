@@ -13,7 +13,7 @@ authors = [{ name = "GENESIS CORE contributors" }]
 dependencies = []
 
 [project.optional-dependencies]
-web = ["fastapi>=0.110", "uvicorn[standard]>=0.27"]
+web = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "opentelemetry-api>=1.44,<1.46"]
 hardware = ["psutil>=5.9"]
 documents = ["pypdf>=5"]
 pro = ["prompt_toolkit>=3.0"]
